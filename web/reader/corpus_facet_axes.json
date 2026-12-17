@@ -1,0 +1,498 @@
+{
+  "schema_version": 1,
+  "kind": "editorial_direction_axes",
+  "snapshot_id": "corpus_tree_07ec934677ade77e90bb",
+  "corpus_hash": "bff4acb9b5e4c8207bdbc24fe756b22c60a59631b32fa9be3c15dd0077eac78c",
+  "description": "对已有方向的标题与范围进行导航维度标注；不改变论文归属，不按论文关键词推断归属。仅适用于此冻结版本。新版本优先使用方向自身的 facets，未知维度仍可手动筛选。",
+  "directions": {
+    "architected_mechanics": {
+      "title": "架构化材料的几何设计与力学响应",
+      "facets": [
+        "object"
+      ]
+    },
+    "cell_topology": {
+      "title": "胞元拓扑、几何与方向性",
+      "facets": [
+        "object"
+      ]
+    },
+    "periodic_architectures": {
+      "title": "周期晶格、板格与壳格",
+      "facets": [
+        "object"
+      ]
+    },
+    "auxetic_chiral_anisotropic": {
+      "title": "手性、拉胀与各向异性架构",
+      "facets": [
+        "object"
+      ]
+    },
+    "graded_hierarchical_architectures": {
+      "title": "梯度、层级与异质架构",
+      "facets": [
+        "object"
+      ]
+    },
+    "disorder_defects": {
+      "title": "无序、缺陷与实际架构偏差",
+      "facets": [
+        "object"
+      ]
+    },
+    "instability_programming": {
+      "title": "失稳、多稳态与可编程力学",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "multistability_snap": {
+      "title": "双稳态、多稳态与跳跃响应",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "programmable_response": {
+      "title": "可编程、可重构与顺序响应",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "energy_protection": {
+      "title": "承载、能量管理与冲击防护",
+      "facets": [
+        "question"
+      ]
+    },
+    "crushing_impact": {
+      "title": "压溃吸能与冲击响应",
+      "facets": [
+        "question"
+      ]
+    },
+    "crush_mechanisms": {
+      "title": "压溃平台、致密化与变形模式",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "protective_applications": {
+      "title": "防护原型与应用构件",
+      "facets": [
+        "question"
+      ]
+    },
+    "cyclic_recovery": {
+      "title": "循环响应、恢复与重复使用",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "recoverable_energy": {
+      "title": "弹性储能与形状恢复",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "materials_manufacturing": {
+      "title": "基材行为、尺度效应与制造过程",
+      "facets": [
+        "object"
+      ]
+    },
+    "constitutive_history": {
+      "title": "材料本构与历史效应",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "material_point_models": {
+      "title": "弹塑性、黏弹性与路径相关模型",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "process_property": {
+      "title": "增材制造与工艺—性能关系",
+      "facets": [
+        "question"
+      ]
+    },
+    "manufacturing_geometry": {
+      "title": "制造偏差、微结构与几何质量",
+      "facets": [
+        "question"
+      ]
+    },
+    "multiscale_computation": {
+      "title": "均匀化、降阶与结构计算",
+      "facets": [
+        "question"
+      ]
+    },
+    "homogenization": {
+      "title": "计算均匀化与宏微接口",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "homogenization_interfaces": {
+      "title": "有效响应、RVE尺寸与尺度分离",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "reduced_models": {
+      "title": "降阶模型与计算凝聚",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "component_reduction": {
+      "title": "组件、超单元与动态凝聚",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "data_driven_design": {
+      "title": "数据驱动建模、搜索与设计",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "design_surrogates": {
+      "title": "结构性能代理与逆向设计",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "inverse_generation": {
+      "title": "目标性能驱动的搜索与生成",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "local_surrogates": {
+      "title": "局部本构与细观响应代理",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "constitutive_surrogates": {
+      "title": "材料本构与均匀化响应学习",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "fracture_fatigue": {
+      "title": "断裂、损伤与疲劳",
+      "facets": [
+        "question"
+      ]
+    },
+    "fracture_mechanisms": {
+      "title": "断裂演化与结构损伤容限",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "fracture_models": {
+      "title": "断裂物理模型与裂纹预测",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "fatigue_growth": {
+      "title": "疲劳裂纹与循环寿命",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "fatigue_methods": {
+      "title": "疲劳建模、预测与验证",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "waves_multifield": {
+      "title": "波动、振动与多场功能",
+      "facets": [
+        "question"
+      ]
+    },
+    "elastic_waves": {
+      "title": "弹性波传播、带隙与振动控制",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "wave_propagation": {
+      "title": "周期结构与渐变介质中的波传播",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "acoustics": {
+      "title": "声学超材料与吸声",
+      "facets": [
+        "question"
+      ]
+    },
+    "multiphysics": {
+      "title": "多场耦合与能量转换",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "active_energy_sensing": {
+      "title": "主动调谐、传感与能量采集",
+      "facets": [
+        "question"
+      ]
+    },
+    "characterization_methods": {
+      "title": "实验表征与力学参数识别",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "mechanical_measurement": {
+      "title": "原位测量与全场表征",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "parameter_identification": {
+      "title": "跨尺度参数识别与不确定性",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "nonarchitectured_materials": {
+      "title": "非架构材料体系的物理与力学行为",
+      "facets": [
+        "object"
+      ]
+    },
+    "materials_physics": {
+      "title": "材料组织与本体性能",
+      "facets": [
+        "object"
+      ]
+    },
+    "material_microstructure_cases": {
+      "title": "合金、纳米材料与复合材料本体响应",
+      "facets": [
+        "object",
+        "question",
+        "mechanism"
+      ]
+    },
+    "biophysical_systems": {
+      "title": "生物组织与软材料体系",
+      "facets": [
+        "object"
+      ]
+    },
+    "myofilament_lattice": {
+      "title": "肌节肌丝晶格的弹性储能与径向力",
+      "facets": [
+        "object",
+        "question",
+        "mechanism"
+      ]
+    },
+    "axonal_cytoskeleton": {
+      "title": "轴突细胞骨架的张力缓冲机制",
+      "facets": [
+        "object",
+        "question",
+        "mechanism"
+      ]
+    },
+    "collagen_hydrogel": {
+      "title": "胶原水凝胶改性与生长因子递送",
+      "facets": [
+        "object"
+      ]
+    },
+    "boson_dynamics": {
+      "title": "光学晶格中的玻色子动力学",
+      "facets": [
+        "object"
+      ]
+    },
+    "boson_expansion": {
+      "title": "均匀光学晶格中的扩展动力学",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "boson_lattice_dynamics": {
+      "title": "一维与二维光学晶格中的相互作用玻色子扩展",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "electrocatalysis": {
+      "title": "电催化材料与析氧反应",
+      "facets": [
+        "question"
+      ]
+    },
+    "acidic_oer": {
+      "title": "酸性析氧反应催化剂",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "acidic_oer_catalysis": {
+      "title": "Ru氧化物活性位点的稳定化",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "perovskite_optoelectronics": {
+      "title": "钙钛矿光伏材料与载流子动力学",
+      "facets": [
+        "object"
+      ]
+    },
+    "perovskite_strain": {
+      "title": "钙钛矿薄膜应变调控",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "perovskite_strain_carriers": {
+      "title": "残余应变梯度与光伏载流子响应",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "science_reliability": {
+      "title": "科学研究发现的可信度与研究实践",
+      "facets": [
+        "question"
+      ]
+    },
+    "ppv_framework": {
+      "title": "阳性预测值与发现可信度分析",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "research_findings_credibility": {
+      "title": "统计显著发现的条件性可信度",
+      "facets": [
+        "question"
+      ]
+    },
+    "quantum_error_correction": {
+      "title": "量子纠错与容错逻辑操作",
+      "facets": [
+        "question"
+      ]
+    },
+    "code_deformation": {
+      "title": "码形变与逻辑测量协议",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "lattice_surgery_fault_tolerance": {
+      "title": "格点手术与规范固定容错分析",
+      "facets": [
+        "question",
+        "method"
+      ]
+    },
+    "electromagnetic_metamaterials": {
+      "title": "电磁超材料与波散射调控",
+      "facets": [
+        "object"
+      ]
+    },
+    "electromagnetic_coding": {
+      "title": "编码电磁超表面与数字控制",
+      "facets": [
+        "question"
+      ]
+    },
+    "programmable_scattering": {
+      "title": "编码超表面的可编程散射",
+      "facets": [
+        "question"
+      ]
+    },
+    "electromagnetic_cloaking": {
+      "title": "电磁散射抵消与隐身",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "microwave_plasmonic_cloaking": {
+      "title": "微波等离激元壳层隐身",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    },
+    "fluid_thermal": {
+      "title": "流体传热与热工水力数值研究",
+      "facets": [
+        "object"
+      ]
+    },
+    "nanofluid_convection": {
+      "title": "纳米流体腔体混合对流",
+      "facets": [
+        "object"
+      ]
+    },
+    "oscillatory_lid_driven_convection": {
+      "title": "振荡顶盖驱动的Cu–水纳米流体传热",
+      "facets": [
+        "question",
+        "mechanism"
+      ]
+    }
+  }
+}

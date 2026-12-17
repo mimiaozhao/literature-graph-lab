@@ -1,0 +1,31 @@
+:is(#view-trace,#view-proposals) .ew-alert:empty { display: none }
+:is(#view-trace,#view-proposals) .ew-alert:not(:empty) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 16px;
+}
+:is(#view-trace,#view-proposals) .ew-status {
+  color: #436056; margin: 9px 0 16px; font-size: 14px; line-height: 1.7;
+}
+:is(#view-trace,#view-proposals) .ew-error,
+:is(#view-trace,#view-proposals) .ew-warnings {
+  border-radius: 8px; padding: 11px 14px; color: #804511; background: #fff5e6;
+  line-height: 1.8; overflow-wrap: anywhere; margin: 10px 0;
+}
+.ew-actions { gap: 8px; display: flex; flex-wrap: wrap; margin: 14px 0 20px }
+.ew-need,.ew-quote { margin-top: 10px; border-top: 1px solid var(--line); padding: 12px 0 5px; }
+.ew-need summary,.ew-warnings summary,.ew-quote summary {
+  font-size: 14px; font-weight: 550; cursor: pointer; line-height: 1.7; color: var(--accent);
+}
+.ew-warnings summary { color: inherit }
+.ew-quote { margin: 4px 0 8px; padding: 8px 12px; border: none; background: #f3f8f5; border-radius: 7px; }
+.ew-quote blockquote {
+  border-left: 3px solid #9dc7b4; padding: 0 14px; margin: 16px 0 8px; white-space: pre-wrap; line-height: 1.7;
+}
+.ew-quote .button,.ew-answer .button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left }
+.ew-need textarea { margin-top: 6px; width: 100%; min-height: 85px; }
+.ew-need h3 { margin: 17px 0 8px }
+.ew-answer { white-space: pre-wrap }
+.ew-answer .button { margin: 4px 6px 0 0; color: var(--accent); font-size: 13px; line-height: 1.6 }
+.ew-answer .button:first-of-type { display: block; margin-top: 10px }
+.writing-map input,.writing-map textarea,.writing-map select { min-width: 0 }
+:is(#view-trace,#view-proposals) .review-grid>section>label select { margin-left: 10px; max-width: min(280px,100%); }
+:is(#view-trace,#view-proposals) .review-grid>aside p:empty { display: none }

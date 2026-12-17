@@ -1,0 +1,699 @@
+{
+  "version": "library-facets-1",
+  "facets": [
+    {
+      "id": "object",
+      "label": "研究对象"
+    },
+    {
+      "id": "mechanism",
+      "label": "力学机制"
+    },
+    {
+      "id": "performance",
+      "label": "性能目标"
+    },
+    {
+      "id": "method",
+      "label": "研究方法"
+    },
+    {
+      "id": "loading",
+      "label": "加载条件"
+    },
+    {
+      "id": "material",
+      "label": "材料"
+    }
+  ],
+  "terms": [
+    {
+      "id": "object:single-beam",
+      "facet": "object",
+      "label": "单梁",
+      "aliases": [
+        "单梁",
+        "single beam",
+        "individual beam",
+        "单根梁",
+        "独立梁"
+      ]
+    },
+    {
+      "id": "object:beam",
+      "facet": "object",
+      "label": "梁/杆构件",
+      "aliases": [
+        "梁/杆构件",
+        "beam",
+        "beams",
+        "curved beam",
+        "曲梁",
+        "梁构件",
+        "杆件",
+        "variable-section beam"
+      ]
+    },
+    {
+      "id": "object:beam-lattice",
+      "facet": "object",
+      "label": "梁格架",
+      "aliases": [
+        "梁格架",
+        "beam lattice",
+        "beam lattices",
+        "truss lattice",
+        "truss lattice materials",
+        "truss lattice structure",
+        "strut-based metamaterials",
+        "桁架点阵",
+        "杆系点阵"
+      ]
+    },
+    {
+      "id": "object:lattice",
+      "facet": "object",
+      "label": "胞元与点阵结构",
+      "aliases": [
+        "胞元与点阵结构",
+        "lattice structures",
+        "lattice structure",
+        "lattice metamaterials",
+        "cellular structures",
+        "cellular solids",
+        "点阵结构",
+        "点阵材料",
+        "晶格结构"
+      ]
+    },
+    {
+      "id": "object:bcc",
+      "facet": "object",
+      "label": "BCC 点阵",
+      "aliases": [
+        "BCC 点阵",
+        "bcc lattice",
+        "bcc lattice structures",
+        "bcc metamaterials",
+        "BCC晶格"
+      ]
+    },
+    {
+      "id": "object:honeycomb",
+      "facet": "object",
+      "label": "蜂窝结构",
+      "aliases": [
+        "蜂窝结构",
+        "honeycomb",
+        "honeycomb structure",
+        "a. honeycomb",
+        "蜂窝"
+      ]
+    },
+    {
+      "id": "object:tpms",
+      "facet": "object",
+      "label": "TPMS 结构",
+      "aliases": [
+        "TPMS 结构",
+        "tpms",
+        "triply periodic minimal surface",
+        "triply periodic minimal surfaces",
+        "三周期极小曲面",
+        "tpms gyroid lattice"
+      ]
+    },
+    {
+      "id": "object:shell",
+      "facet": "object",
+      "label": "薄壳/薄壁结构",
+      "aliases": [
+        "薄壳/薄壁结构",
+        "thin shell",
+        "thin shells",
+        "thin-walled structures",
+        "shell structures",
+        "薄壳",
+        "薄壁结构"
+      ]
+    },
+    {
+      "id": "object:origami",
+      "facet": "object",
+      "label": "折纸/剪纸结构",
+      "aliases": [
+        "折纸/剪纸结构",
+        "origami",
+        "kirigami",
+        "origami mechanical metamaterials",
+        "折纸超材料"
+      ]
+    },
+    {
+      "id": "object:foam",
+      "facet": "object",
+      "label": "泡沫结构",
+      "aliases": [
+        "泡沫结构",
+        "foams",
+        "foam material",
+        "cellular metal foam"
+      ]
+    },
+    {
+      "id": "object:composite",
+      "facet": "object",
+      "label": "复合材料体系",
+      "aliases": [
+        "复合材料体系",
+        "composites",
+        "composite materials",
+        "复合材料",
+        "ceramic matrix composites"
+      ]
+    },
+    {
+      "id": "object:metamaterial",
+      "facet": "object",
+      "label": "机械超材料",
+      "aliases": [
+        "机械超材料",
+        "mechanical metamaterial",
+        "mechanical metamaterials",
+        "力学超材料"
+      ]
+    },
+    {
+      "id": "mechanism:axial",
+      "facet": "mechanism",
+      "label": "轴向伸缩",
+      "aliases": [
+        "轴向伸缩",
+        "axial deformation",
+        "axial stretching",
+        "stretch-dominated",
+        "轴向变形",
+        "拉伸主导"
+      ]
+    },
+    {
+      "id": "mechanism:bending",
+      "facet": "mechanism",
+      "label": "弯曲变形",
+      "aliases": [
+        "弯曲变形",
+        "bending deformation",
+        "bending-dominated",
+        "弯曲主导"
+      ]
+    },
+    {
+      "id": "mechanism:shear",
+      "facet": "mechanism",
+      "label": "剪切变形",
+      "aliases": [
+        "剪切变形",
+        "shear deformation",
+        "shear-dominated"
+      ]
+    },
+    {
+      "id": "mechanism:buckling",
+      "facet": "mechanism",
+      "label": "屈曲",
+      "aliases": [
+        "屈曲",
+        "buckling",
+        "yield buckling",
+        "屈服屈曲",
+        "sequential-instability"
+      ]
+    },
+    {
+      "id": "mechanism:contact",
+      "facet": "mechanism",
+      "label": "接触/自接触",
+      "aliases": [
+        "接触/自接触",
+        "self-contact",
+        "contact stiffening",
+        "自接触",
+        "接触增刚"
+      ]
+    },
+    {
+      "id": "mechanism:snap-through",
+      "facet": "mechanism",
+      "label": "突跳",
+      "aliases": [
+        "突跳",
+        "snap-through",
+        "弹性突跳"
+      ]
+    },
+    {
+      "id": "mechanism:multistable",
+      "facet": "mechanism",
+      "label": "多稳态",
+      "aliases": [
+        "多稳态",
+        "bistability",
+        "bistable/multistable",
+        "bistable structures",
+        "双稳态"
+      ]
+    },
+    {
+      "id": "mechanism:plasticity",
+      "facet": "mechanism",
+      "label": "塑性变形",
+      "aliases": [
+        "塑性变形",
+        "plastic deformation",
+        "plasticity",
+        "塑性"
+      ]
+    },
+    {
+      "id": "mechanism:chiral",
+      "facet": "mechanism",
+      "label": "手性耦合",
+      "aliases": [
+        "手性耦合",
+        "chirality",
+        "chiral-twist",
+        "chiral mechanical metamaterial",
+        "手性结构"
+      ]
+    },
+    {
+      "id": "mechanism:fracture",
+      "facet": "mechanism",
+      "label": "损伤与断裂",
+      "aliases": [
+        "损伤与断裂",
+        "crack propagation",
+        "damage evolution",
+        "裂纹扩展",
+        "损伤演化"
+      ]
+    },
+    {
+      "id": "performance:stiffness",
+      "facet": "performance",
+      "label": "刚度",
+      "aliases": [
+        "刚度",
+        "stiffness",
+        "specific stiffness",
+        "high specific stiffness",
+        "比刚度",
+        "高比刚度",
+        "effective young modulus"
+      ]
+    },
+    {
+      "id": "performance:strength",
+      "facet": "performance",
+      "label": "强度",
+      "aliases": [
+        "强度",
+        "strength",
+        "specific strength",
+        "high specific strength",
+        "比强度",
+        "高比强度"
+      ]
+    },
+    {
+      "id": "performance:load-bearing",
+      "facet": "performance",
+      "label": "持续承载",
+      "aliases": [
+        "持续承载",
+        "load-bearing capacity",
+        "load bearing",
+        "load retention",
+        "持续承载能力",
+        "保载"
+      ]
+    },
+    {
+      "id": "performance:absorption",
+      "facet": "performance",
+      "label": "吸能",
+      "aliases": [
+        "吸能",
+        "energy absorption",
+        "specific energy absorption",
+        "能量吸收",
+        "buffer energy absorption"
+      ]
+    },
+    {
+      "id": "performance:dissipation",
+      "facet": "performance",
+      "label": "能量耗散",
+      "aliases": [
+        "能量耗散",
+        "energy dissipation",
+        "cyclic energy dissipation"
+      ]
+    },
+    {
+      "id": "performance:storage",
+      "facet": "performance",
+      "label": "可恢复储能",
+      "aliases": [
+        "可恢复储能",
+        "recoverable energy storage",
+        "elastic energy storage",
+        "elastic strain energy",
+        "弹性能储存",
+        "可恢复储能"
+      ]
+    },
+    {
+      "id": "performance:impact",
+      "facet": "performance",
+      "label": "冲击防护",
+      "aliases": [
+        "冲击防护",
+        "impact resistance",
+        "impact-resistance",
+        "shock isolation",
+        "冲击缓冲"
+      ]
+    },
+    {
+      "id": "performance:fatigue",
+      "facet": "performance",
+      "label": "疲劳寿命",
+      "aliases": [
+        "疲劳寿命",
+        "fatigue life",
+        "fatigue strength",
+        "疲劳寿命",
+        "疲劳预测"
+      ]
+    },
+    {
+      "id": "performance:toughness",
+      "facet": "performance",
+      "label": "断裂韧性",
+      "aliases": [
+        "断裂韧性",
+        "fracture toughness",
+        "toughness",
+        "fracture resistance",
+        "断裂性能"
+      ]
+    },
+    {
+      "id": "performance:wave",
+      "facet": "performance",
+      "label": "波动/振动调控",
+      "aliases": [
+        "波动/振动调控",
+        "bandgap",
+        "带隙",
+        "vibration isolation",
+        "vibration control",
+        "elastic waves"
+      ]
+    },
+    {
+      "id": "method:experiment",
+      "facet": "method",
+      "label": "实验研究",
+      "aliases": [
+        "实验研究",
+        "experimental study",
+        "experimental investigation",
+        "experiment",
+        "experiments",
+        "experimental validation",
+        "experimental tests",
+        "实验",
+        "试验"
+      ]
+    },
+    {
+      "id": "method:fea",
+      "facet": "method",
+      "label": "有限元",
+      "aliases": [
+        "有限元",
+        "finite element",
+        "finite elements",
+        "finite element analysis",
+        "finite element method",
+        "finite-element",
+        "有限元分析",
+        "elastoplastic simulations"
+      ]
+    },
+    {
+      "id": "method:theory",
+      "facet": "method",
+      "label": "理论建模",
+      "aliases": [
+        "理论建模",
+        "analytical model",
+        "theoretical model",
+        "theory-scaling",
+        "理论推导"
+      ]
+    },
+    {
+      "id": "method:homogenization",
+      "facet": "method",
+      "label": "均匀化",
+      "aliases": [
+        "均匀化",
+        "homogenization",
+        "elastoplastic homogenization"
+      ]
+    },
+    {
+      "id": "method:phase-field",
+      "facet": "method",
+      "label": "相场方法",
+      "aliases": [
+        "相场方法",
+        "phase-field",
+        "phase field",
+        "phase-field fracture",
+        "相场",
+        "相场断裂"
+      ]
+    },
+    {
+      "id": "method:optimization",
+      "facet": "method",
+      "label": "拓扑/参数优化",
+      "aliases": [
+        "拓扑/参数优化",
+        "topology optimization",
+        "topological optimization",
+        "parametric optimisation",
+        "拓扑优化",
+        "多目标优化"
+      ]
+    },
+    {
+      "id": "method:inverse",
+      "facet": "method",
+      "label": "逆向设计",
+      "aliases": [
+        "逆向设计",
+        "inverse design"
+      ]
+    },
+    {
+      "id": "method:ml",
+      "facet": "method",
+      "label": "机器学习",
+      "aliases": [
+        "机器学习",
+        "machine learning",
+        "machine learning (ml)",
+        "artificial intelligence",
+        "neural network",
+        "artificial neural network",
+        "random forest",
+        "深度学习"
+      ]
+    },
+    {
+      "id": "method:dic",
+      "facet": "method",
+      "label": "数字图像相关",
+      "aliases": [
+        "数字图像相关",
+        "digital image correlation",
+        "dic",
+        "dic技术",
+        "数字图像相关方法"
+      ]
+    },
+    {
+      "id": "method:am",
+      "facet": "method",
+      "label": "增材制造",
+      "aliases": [
+        "增材制造",
+        "additive manufacturing",
+        "3d printing",
+        "3d-printing",
+        "3d打印",
+        "selective laser melting"
+      ]
+    },
+    {
+      "id": "loading:compression",
+      "facet": "loading",
+      "label": "压缩",
+      "aliases": [
+        "压缩",
+        "uniaxial compression",
+        "compression",
+        "compression testing",
+        "单轴压缩"
+      ]
+    },
+    {
+      "id": "loading:tension",
+      "facet": "loading",
+      "label": "拉伸",
+      "aliases": [
+        "拉伸",
+        "tension",
+        "tensile loading",
+        "tensile testing"
+      ]
+    },
+    {
+      "id": "loading:impact",
+      "facet": "loading",
+      "label": "冲击",
+      "aliases": [
+        "冲击",
+        "impact loading",
+        "impact loads",
+        "dynamic compression",
+        "drop-weight impact",
+        "high-velocity impact"
+      ]
+    },
+    {
+      "id": "loading:cyclic",
+      "facet": "loading",
+      "label": "循环",
+      "aliases": [
+        "循环",
+        "cyclic loading",
+        "cyclic compression",
+        "fatigue loading",
+        "循环载荷",
+        "压缩疲劳"
+      ]
+    },
+    {
+      "id": "loading:quasistatic",
+      "facet": "loading",
+      "label": "准静态",
+      "aliases": [
+        "准静态",
+        "quasi-static",
+        "quasistatic",
+        "quasi-static compression",
+        "准静态加载"
+      ]
+    },
+    {
+      "id": "loading:high-temp",
+      "facet": "loading",
+      "label": "高温",
+      "aliases": [
+        "高温",
+        "high temperature",
+        "高温加载"
+      ]
+    },
+    {
+      "id": "material:steel",
+      "facet": "material",
+      "label": "钢",
+      "aliases": [
+        "钢",
+        "stainless steel",
+        "stainless steel 316l",
+        "316l",
+        "不锈钢"
+      ]
+    },
+    {
+      "id": "material:titanium",
+      "facet": "material",
+      "label": "钛合金",
+      "aliases": [
+        "钛合金",
+        "ti64",
+        "ti6al4v",
+        "titanium alloys",
+        "ti6al4v alloy"
+      ]
+    },
+    {
+      "id": "material:aluminum",
+      "facet": "material",
+      "label": "铝合金",
+      "aliases": [
+        "铝合金",
+        "aluminum alloy",
+        "aluminium alloy",
+        "alsi10mg"
+      ]
+    },
+    {
+      "id": "material:polymer",
+      "facet": "material",
+      "label": "聚合物",
+      "aliases": [
+        "聚合物",
+        "polymer",
+        "polymers",
+        "pla",
+        "petg",
+        "tpu",
+        "shape memory polymer",
+        "shape-memory polymers"
+      ]
+    },
+    {
+      "id": "material:ceramic",
+      "facet": "material",
+      "label": "陶瓷",
+      "aliases": [
+        "陶瓷",
+        "ceramics",
+        "ceramic",
+        "alumina",
+        "氧化铝"
+      ]
+    },
+    {
+      "id": "material:composite",
+      "facet": "material",
+      "label": "复合材料",
+      "aliases": [
+        "复合材料",
+        "composite materials",
+        "composites",
+        "ceramic matrix composites",
+        "陶瓷基复合材料"
+      ]
+    }
+  ]
+}

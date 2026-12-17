@@ -1,0 +1,21 @@
+{
+  "mechanical metamaterials": {"translation": "机械超材料", "bidirectional": true, "alternatives": ["机械元材料", "机械元材质"]},
+  "metamaterial": {"translation": "超材料", "bidirectional": true, "alternatives": ["元材料", "元材质", "metamaterials", "metamaterial"]},
+  "yield stress": {"translation": "屈服应力", "bidirectional": true, "alternatives": ["产量压力", "屈服压力", "产量应力"]},
+  "yield strength": {"translation": "屈服强度", "bidirectional": true, "alternatives": ["产量强度", "收益强度"]},
+  "elastic modulus": {"translation": "弹性模量", "bidirectional": true, "alternatives": ["弹性模具", "弹性模数"]},
+  "compressive strength": {"translation": "抗压强度", "bidirectional": true, "alternatives": ["压缩强度"]},
+  "lattice structure": {"translation": "晶格结构", "bidirectional": true, "alternatives": ["晶体结构", "格子结构"]},
+  "relative density": {"translation": "相对密度", "bidirectional": true, "alternatives": []},
+  "stiffness": {"translation": "刚度", "bidirectional": true, "alternatives": []},
+  "buckling": {"translation": "屈曲", "alternatives": ["buckling"]},
+  "specimen": {"translation": "试样", "alternatives": ["标本", "specimen"]},
+  "fracture": {"translation": "断裂", "alternatives": ["骨折", "fracture"]},
+  "energy absorption": {"translation": "吸能", "bidirectional": true, "alternatives": ["能量吸收", "energy absorption"]},
+  "specific energy absorption": {"translation": "比吸能", "bidirectional": true, "alternatives": ["特定的吸能", "特定吸能", "具体吸能", "比能量吸收"]},
+  "machine learning": {"translation": "机器学习", "alternatives": ["机械学习", "machine learning"]},
+  "topology": {"translation": "拓扑", "alternatives": ["地形学", "地貌", "topology"]},
+  "twin-induced": {"translation": "孪生诱导", "alternatives": ["双重引起", "双重诱导", "双因", "twin-induced"]},
+  "high-stiffness": {"translation": "高刚度", "alternatives": ["高稳定性", "high-stiffness"]},
+  "high-strength": {"translation": "高强度", "alternatives": ["high-strength"]}
+}

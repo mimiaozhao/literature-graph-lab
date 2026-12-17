@@ -1,0 +1,389 @@
+[
+  {
+    "id": "elsevier",
+    "name": "ScienceDirect / Elsevier",
+    "url": "https://www.sciencedirect.com/",
+    "hosts": [
+      "sciencedirect.com",
+      "linkinghub.elsevier.com",
+      "cell.com"
+    ],
+    "doi_prefixes": [
+      "10.1016/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://auth.elsevier.com/ShibAuth/institutionLogin",
+      "institution_parameter": "entityID",
+      "parameters": {
+        "appReturnURL": "https://www.sciencedirect.com/user/router/shib?targetURL=https%3A%2F%2Fwww.sciencedirect.com%2F"
+      },
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "springer",
+    "name": "SpringerLink",
+    "url": "https://link.springer.com/",
+    "hosts": [
+      "link.springer.com",
+      "springer.com"
+    ],
+    "doi_prefixes": [
+      "10.1007/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://fsso.springer.com/saml/login",
+      "institution_parameter": "idp",
+      "parameters": {
+        "targetUrl": "https://link.springer.com/"
+      },
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "nature",
+    "name": "Nature",
+    "url": "https://www.nature.com/",
+    "hosts": [
+      "nature.com"
+    ],
+    "doi_prefixes": [
+      "10.1038/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://sp.nature.com/saml/login",
+      "institution_parameter": "idp",
+      "parameters": {
+        "targetUrl": "https://www.nature.com/"
+      },
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "wiley",
+    "name": "Wiley Online Library",
+    "url": "https://onlinelibrary.wiley.com/",
+    "hosts": [
+      "onlinelibrary.wiley.com"
+    ],
+    "doi_prefixes": [
+      "10.1002/",
+      "10.1111/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://onlinelibrary.wiley.com/action/ssostart",
+      "institution_parameter": "idp",
+      "parameters": {
+        "redirectUri": "/"
+      },
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "taylor_francis",
+    "name": "Taylor & Francis",
+    "url": "https://www.tandfonline.com/",
+    "hosts": [
+      "tandfonline.com"
+    ],
+    "doi_prefixes": [
+      "10.1080/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://www.tandfonline.com/action/ssostart",
+      "institution_parameter": "idp",
+      "parameters": {
+        "redirectUri": "https://www.tandfonline.com/"
+      },
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "sage",
+    "name": "SAGE Journals",
+    "url": "https://journals.sagepub.com/",
+    "hosts": [
+      "sagepub.com"
+    ],
+    "doi_prefixes": [
+      "10.1177/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://journals.sagepub.com/action/ssostart",
+      "institution_parameter": "idp",
+      "parameters": {
+        "redirectUri": "/"
+      },
+      "source": "https://www.ukfederation.org.uk/content/Services/2008-08-12-sage"
+    }
+  },
+  {
+    "id": "acs",
+    "name": "ACS Publications",
+    "url": "https://pubs.acs.org/",
+    "hosts": [
+      "pubs.acs.org"
+    ],
+    "doi_prefixes": [
+      "10.1021/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://pubs.acs.org/action/ssostart",
+      "institution_parameter": "idp",
+      "parameters": {
+        "redirectUri": "/"
+      },
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "rsc",
+    "name": "RSC Publishing",
+    "url": "https://pubs.rsc.org/",
+    "hosts": [
+      "pubs.rsc.org"
+    ],
+    "doi_prefixes": [
+      "10.1039/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://www.rsc.org/rsc-id/account/federatedaccess",
+      "parameters": {
+        "returnurl": "https://pubs.rsc.org"
+      },
+      "institution_parameter": null,
+      "source": "https://library.unist.ac.kr/en/guide/ask_librarian/?mod=document&pageid=8&uid=162"
+    }
+  },
+  {
+    "id": "aps",
+    "name": "APS Journals",
+    "url": "https://journals.aps.org/",
+    "hosts": [
+      "journals.aps.org",
+      "link.aps.org"
+    ],
+    "doi_prefixes": [
+      "10.1103/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://journals.aps.org/auth/openathens/login",
+      "institution_parameter": null,
+      "parameters": {},
+      "source": "https://journals.aps.org/remote-access"
+    }
+  },
+  {
+    "id": "aip",
+    "name": "AIP Publishing",
+    "url": "https://pubs.aip.org/",
+    "hosts": [
+      "pubs.aip.org",
+      "aip.scitation.org"
+    ],
+    "doi_prefixes": [
+      "10.1063/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://pubs.aip.org/Shibboleth.sso/Login",
+      "institution_parameter": "entityID",
+      "parameters": {},
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "iop",
+    "name": "IOPscience",
+    "url": "https://iopscience.iop.org/",
+    "hosts": [
+      "iopscience.iop.org"
+    ],
+    "doi_prefixes": [
+      "10.1088/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://myiopscience.iop.org/signin",
+      "institution_parameter": "entity",
+      "parameters": {
+        "origin": "deeplink",
+        "target": "https://iopscience.iop.org/"
+      },
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "ieee",
+    "name": "IEEE Xplore",
+    "url": "https://ieeexplore.ieee.org/",
+    "hosts": [
+      "ieeexplore.ieee.org"
+    ],
+    "doi_prefixes": [
+      "10.1109/"
+    ],
+    "login": {
+      "kind": "institution",
+      "url": "https://ieeexplore.ieee.org/servlet/wayf.jsp",
+      "institution_parameter": "entityId",
+      "parameters": {
+        "url": "https://ieeexplore.ieee.org"
+      },
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "science",
+    "name": "Science / AAAS",
+    "url": "https://www.science.org/",
+    "hosts": [
+      "science.org",
+      "sciencemag.org"
+    ],
+    "doi_prefixes": [
+      "10.1126/"
+    ],
+    "login": {
+      "kind": "unverified"
+    }
+  },
+  {
+    "id": "pnas",
+    "name": "PNAS",
+    "url": "https://www.pnas.org/",
+    "hosts": [
+      "pnas.org"
+    ],
+    "doi_prefixes": [
+      "10.1073/"
+    ],
+    "login": {
+      "kind": "unverified"
+    }
+  },
+  {
+    "id": "mdpi",
+    "name": "MDPI",
+    "url": "https://www.mdpi.com/",
+    "hosts": [
+      "mdpi.com"
+    ],
+    "doi_prefixes": [
+      "10.3390/"
+    ],
+    "login": {
+      "kind": "open_access"
+    }
+  },
+  {
+    "id": "frontiers",
+    "name": "Frontiers",
+    "url": "https://www.frontiersin.org/",
+    "hosts": [
+      "frontiersin.org"
+    ],
+    "doi_prefixes": [
+      "10.3389/"
+    ],
+    "login": {
+      "kind": "open_access"
+    }
+  },
+  {
+    "id": "plos",
+    "name": "PLOS",
+    "url": "https://journals.plos.org/",
+    "hosts": [
+      "journals.plos.org"
+    ],
+    "doi_prefixes": [
+      "10.1371/"
+    ],
+    "login": {
+      "kind": "open_access"
+    }
+  },
+  {
+    "id": "optica",
+    "name": "Optica Publishing Group",
+    "url": "https://opg.optica.org/",
+    "hosts": [
+      "opg.optica.org",
+      "osapublishing.org"
+    ],
+    "doi_prefixes": [
+      "10.1364/"
+    ],
+    "login": {
+      "kind": "unverified"
+    }
+  },
+  {
+    "id": "arxiv",
+    "name": "arXiv",
+    "url": "https://arxiv.org/",
+    "hosts": [
+      "arxiv.org"
+    ],
+    "doi_prefixes": [
+      "10.48550/arxiv."
+    ],
+    "login": {
+      "kind": "open_access"
+    }
+  },
+  {
+    "id": "cnki",
+    "name": "中国知网",
+    "url": "https://www.cnki.net/",
+    "hosts": [
+      "cnki.net"
+    ],
+    "doi_prefixes": [],
+    "login": {
+      "kind": "institution",
+      "url": "https://fsso.cnki.net/",
+      "institution_parameter": null,
+      "parameters": {},
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "wanfang",
+    "name": "万方数据",
+    "url": "https://www.wanfangdata.com.cn/",
+    "hosts": [
+      "wanfangdata.com.cn"
+    ],
+    "doi_prefixes": [],
+    "login": {
+      "kind": "institution",
+      "url": "https://fsso.wanfangdata.com.cn/",
+      "institution_parameter": null,
+      "parameters": {},
+      "source": "https://lib.kust.edu.cn/info/1057/2234.htm"
+    }
+  },
+  {
+    "id": "vip",
+    "name": "维普",
+    "url": "https://www.cqvip.com/",
+    "hosts": [
+      "cqvip.com"
+    ],
+    "doi_prefixes": [],
+    "login": {
+      "kind": "unverified"
+    }
+  }
+]

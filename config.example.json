@@ -1,0 +1,39 @@
+{
+  "host": "127.0.0.1",
+  "port": 8765,
+  "institution": {
+    "name": "北京航空航天大学",
+    "route": "campus_ip",
+    "entry_url": "https://sso.buaa.edu.cn/idp/shibboleth"
+  },
+  "providers": {
+    "semantic_scholar_api_key": "",
+    "openalex_api_key": "",
+    "crossref_mailto": ""
+  },
+  "download": {
+    "proxy": "",
+    "timeout": 35,
+    "strategy": "legal_only",
+    "browser": {
+      "enabled": false,
+      "endpoint": "ws://127.0.0.1:9222/devtools/browser",
+      "timeout": 40
+    }
+  },
+  "expansion": {
+    "backward_depth": 3,
+    "forward_depth": 1,
+    "max_nodes": 300,
+    "max_requests": 200,
+    "max_seconds": 300,
+    "download_limit": 10
+  },
+  "reading": {
+    "python_executable": null,
+    "dependency_path": null,
+    "model_path": null,
+    "lexical_only": false,
+    "worker_timeout_seconds": 900
+  }
+}

@@ -1,0 +1,6 @@
+# Optional isolated reading worker; the graph service does not import these.
+# Existing local runtime + rag_test/.deps already provide these dependencies.
+pymupdf==1.28.2
+qdrant-client==1.19.1
+fastembed==0.9.0
+pydantic==2.14.0
