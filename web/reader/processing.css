@@ -41,3 +41,29 @@
  .processing-worker{padding:12px}
  .processing-worker:has(.status-tag):not(:has(progress)) h3{font-size:14px;margin:4px 0}
 }
+
+.processing-zotero {
+  margin: 0 0 18px;
+  padding-block: 16px;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 90px;
+}
+.processing-zotero-heading, .processing-zotero-actions, .processing-zotero-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.processing-zotero-info { flex: 1 1 320px; min-width: 0; }
+.processing-zotero h2 { font-size: 16px; margin: 0; }
+.processing-zotero .help { margin: 4px 0 0; color: var(--muted); line-height: 1.65; }
+.processing-zotero-details:not(:empty) { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.processing-zotero-details .processing-zotero-actions { margin-top: 8px; }
+.processing-zotero .processing-progress { margin-top: 8px; height: 8px; }
+.processing-zotero-stats { margin-bottom: 8px; font-size: 14px; }
+.processing-zotero-stats strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+.processing-zotero .processing-issue { margin: 8px 0 0; }
+@media (max-width: 600px) {
+  .processing-zotero-actions { gap: 6px 12px; }
+  .processing-zotero-actions .button { flex: 1 1 auto; white-space: normal; }
+}

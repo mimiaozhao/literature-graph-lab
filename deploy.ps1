@@ -22,26 +22,44 @@ try {
         & '.\.venv\Scripts\python.exe' -X utf8 -m litreader.desktop --ensure-only | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Service startup failed. Inspect .state/server.stderr.log.' }
     }
-    $health = [ordered]@{library=@{ready=$false}; zotero=@{ready=$false}; codex=@{ready=$false}; url=$null}
+    $health = [ordered]@{library=@{ready=$false}; zotero=@{ready=$false}; codex=@{ready=$false}; browser=@{ready=$null}; url=$null}
     try {
+        if (-not (Test-Path -LiteralPath '.state/server.json')) { throw 'Run deploy.ps1 without -Check to install and start the library.' }
         $state = Get-Content -Raw -Encoding UTF8 -LiteralPath '.state/server.json' | ConvertFrom-Json
         $base = 'http://127.0.0.1:' + [int]$state.port
         $info = Read-LocalJson "$base/api/v1/health"
         if ($info.status -ne 'ok' -or [IO.Path]::GetFullPath($info.root) -ne [IO.Path]::GetFullPath($PSScriptRoot)) { throw 'Unexpected project instance' }
         $schema = Read-LocalJson "$base/openapi.json"
-        if (-not $schema.paths.'/api/v1/reader/zotero/read') { throw 'Restart this project service to load the new release.' }
-        $health.library = @{ready=$true}
+        if (-not $schema.paths.'/api/v1/imports/zotero/status' -or -not $schema.paths.'/api/v1/browser/options') {
+            throw 'This project is running an older version. Run stop.ps1 after pending jobs finish, then deploy.ps1.'
+        }
+        $health.library = @{ready=$true; version=$info.version}
         $health.url = "$base/reader/?view=library"
     } catch { $health.library.message = $_.Exception.Message }
-    try {
-        $null = Read-LocalJson 'http://127.0.0.1:23119/api/users/0/items/top?limit=1'
-        $health.zotero = @{ready=$true}
-    } catch { $health.zotero.message = 'Open Zotero, enable the local API in Advanced settings, then run -Check again.' }
     if ($health.library.ready) {
+        try {
+            $source = Read-LocalJson "$base/api/v1/imports/zotero/status"
+            $health.zotero = @{ready=[bool]$source.ready; code=$source.code; linked_count=$source.linked_count}
+            if (-not $source.ready) {
+                $health.zotero.message = switch ($source.code) {
+                    'api_disabled' {'Enable the local API in Zotero Settings > Advanced, then run -Check.'}
+                    'timeout' {'Wait for Zotero to finish starting or syncing, then run -Check.'}
+                    default {'Open Zotero and check its local API on port 23119, then run -Check.'}
+                }
+            }
+        } catch { $health.zotero.message = $_.Exception.Message }
+        try {
+            $options = Read-LocalJson "$base/api/v1/browser/options"
+            $installed = @($options.browsers | Where-Object { $_.available } | ForEach-Object { $_.id })
+            $health.browser = @{ready=($options.node_available -and $installed.Count -gt 0); node_available=$options.node_available; options=$installed}
+            if (-not $options.node_available) { $health.browser.message = 'Install Node.js for optional institutional browser access.' }
+            elseif (-not $installed.Count) { $health.browser.message = 'Install a supported Chromium browser for optional institutional sign-in.' }
+        } catch { $health.browser.message = $_.Exception.Message }
         try {
             $status = Read-LocalJson "$base/api/v1/reader/codex/status"
             $health.codex = @{ready=[bool]$status.ready;installed=$status.installed;logged_in=$status.logged_in;model=$status.model}
-            if (-not $status.ready) { $health.codex.message = 'Install Codex CLI, complete codex login, then run -Check.' }
+            if (-not $status.installed) { $health.codex.message = 'Install Codex CLI and restart the service, then run -Check.' }
+            elseif (-not $status.ready) { $health.codex.message = 'Complete codex login with your account, then run -Check.' }
         } catch { $health.codex.message = $_.Exception.Message }
     } else { $health.codex.message = 'Executor cannot be checked until the library is running.' }
     $health | ConvertTo-Json -Depth 4

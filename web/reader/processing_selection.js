@@ -66,7 +66,14 @@ export async function retryOwners(read,ids){
 
 export async function bulkSelection(read, mode, current, progress){
   let source=current, rows;
-  if(!current){
+  if(mode==='zotero'){
+    if(!current?.sourceID)throw Error('请先连接要选取的 Zotero 文献库。');
+    const params=new URLSearchParams({scope:mode,source_id:current.sourceID});
+    const data=await read('/processing/selection?'+params);
+    if(!Array.isArray(data.papers)||!Array.isArray(data.source?.ids))throw Error('未能读取 Zotero 文献清单，请重新检查连接。');
+    source=data.source;
+    rows=data.papers;
+  }else if(!current){
     try{
       const data=await read('/processing/selection?scope='+mode);
       if(!Array.isArray(data.papers))throw Error('选文清单不完整，请刷新后重试。');

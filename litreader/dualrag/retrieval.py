@@ -152,7 +152,7 @@ def discover(service, s, pool, bilingual, snapshot):
         log.append({"round":round_no,"queries":queries,"structure_queries":[question,expanded],"paths":[x["path"] for x in tree],
                     "structure_origins":[{"path":x["path"],"origin":x["origin"]} for x in tree],"possible_query_drift":drift,
                     "primary":primary,"refine":returned,"new":len(added),"gaps":gaps})
-        if not gaps or (len(log)>=2 and not added and not log[-2]["new"]):break
+        if not gaps or len(log)>=s.get('options',{}).get('rounds',10) or (len(log)>=2 and not added and not log[-2]["new"]):break
         patterns=build_queries(seeds,[lookup[k] for k in primary],angles=[g["label"] for g in gaps])
         queries=list(dict.fromkeys([refine,*[x["query"] for x in patterns.get("queries",[])],*bilingual]))[:18]
         if snapshot is not None:query_local(service,snapshot,queries,pool,max(12,s["minimum"]))

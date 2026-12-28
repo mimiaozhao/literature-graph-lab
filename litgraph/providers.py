@@ -18,9 +18,12 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import requests
 
+from .publication_identity import normalize_publication_text, printed_doi, publication_proofs
+from .books import book_isbns, isbn13, isbns, work_kind
+
 DOI_RE = re.compile(r"10\.\d{4,9}/[^\s<>\"{}]+", re.I)
 BASES = {"semantic_scholar": "https://api.semanticscholar.org/graph/v1", "openalex": "https://api.openalex.org", "crossref": "https://api.crossref.org"}
-S2_FIELDS = "paperId,externalIds,title,authors,year,abstract,publicationTypes,citationCount,referenceCount,url,openAccessPdf"
+S2_FIELDS = "paperId,externalIds,title,authors,year,abstract,publicationTypes,citationCount,referenceCount,url,openAccessPdf,venue"
 _LOCK = threading.RLock()
 
 
@@ -85,8 +88,7 @@ def extract_pdf_metadata(path: str | Path) -> dict:
                                      "page": 1, "bbox": [round(float(v), 2) for v in (x0, y0, x1, y1)], "text": line_text.strip()})
         # DOI printed in first-page publication header/footer or metadata only.
         # Restrict explicit DOI evidence; incidental DOIs in later prose cannot seed.
-        doi_text = unicodedata.normalize('NFKC', first + "\n" + " ".join(str(metadata.get(k) or "") for k in ("subject", "keywords")))
-        doi_text = re.sub(r'(?im)^\s*Digital Object Identifier\s+(?=10\.\d{4,9}/)', 'DOI: ', doi_text)
+        doi_text = normalize_publication_text(first + "\n" + " ".join(str(metadata.get(k) or "") for k in ("subject", "keywords")))
         matches = re.finditer(r"(?:https?://(?:dx\.)?doi\.org/|(?<![\w.-])(?:https?://)?(?:www\.)?pnas\.org/cgi/doi/|\bdoi\s*[:：]?\s*)(10\.\d{4,9}/[^\s<>\"{}]+)", doi_text, re.I)
         # PNAS prints its publication DOI in a /cgi/doi/ footer. A nearby
         # /lookup/suppl/doi:.../-/DCSupplemental URL is an asset link, not a
@@ -107,7 +109,7 @@ def extract_pdf_metadata(path: str | Path) -> dict:
         # Corroborate the whole link in visible front matter before replacing
         # a truncated token; unrelated hyperlinks do not nominate an identity.
         compact_first = re.sub(r"\s+", "", first).lower()
-        publication_dois = []
+        publication_dois, links = [], set()
         for link in doc[0].get_links():
             uri = str(link.get("uri") or "")
             parsed = urlparse(uri)
@@ -116,6 +118,8 @@ def extract_pdf_metadata(path: str | Path) -> dict:
             host = (parsed.hostname or "").lower()
             if host in {"doi.org", "dx.doi.org"}:
                 linked = normalize_doi(uri)
+                if linked:
+                    links.add(linked)
                 if linked and ("doi.org/" + linked) in compact_first:
                     explicit = [x for x in explicit if not (
                         linked.startswith(x.lower()) and x.lower() != linked)]
@@ -131,7 +135,10 @@ def extract_pdf_metadata(path: str | Path) -> dict:
                     if linked:
                         explicit.append(linked)
                         publication_dois.append(linked)
-        dois = list(dict.fromkeys(d for d in (normalize_doi(x.rstrip(").,;]")) for x in explicit) if d))
+        proofs = publication_proofs(doc, texts, first, links, normalize_doi)
+        printed = list(dict.fromkeys(d for d in (normalize_doi(printed_doi(x)) for x in explicit) if d))
+        publication_dois.extend(item["doi"] for item in proofs)
+        dois = list(dict.fromkeys(printed + publication_dois))
         meta_title = str(metadata.get("title") or "").strip()
         if not meta_title or len(meta_title) < 10 or re.search(r"(?:untitled|microsoft word|\.pdf$|\.docx?$)", meta_title, re.I):
             spans = []
@@ -144,7 +151,10 @@ def extract_pdf_metadata(path: str | Path) -> dict:
             if spans:
                 max_size = max(s[0] for s in spans)
                 meta_title = " ".join(text for size, text in spans if size >= max_size - .8)[:500]
-        return {"doi": dois[0] if len(dois) == 1 else "", "doi_candidates": dois, "publication_dois": list(dict.fromkeys(publication_dois)), "arxiv_stamps": arxiv_stamps, "title": meta_title, "front_text": front[:40000], "first_page_text": first[:20000], "page_count": doc.page_count}
+        return {"doi": dois[0] if len(dois) == 1 else "", "doi_candidates": dois,
+                "publication_dois": list(dict.fromkeys(publication_dois)), "publication_proofs": proofs,
+                "printed_dois": printed, "arxiv_stamps": arxiv_stamps, "title": meta_title,
+                "front_text": front[:40000], "first_page_text": first[:20000], "page_count": doc.page_count}
 
 
 def _abstract(inv: dict | None) -> str:
@@ -186,7 +196,37 @@ def _paper(data: dict, provider: str) -> dict:
     if doi:
         ids["doi"] = doi
     pid = "doi:" + doi if doi else ("s2:" + ids["semantic_scholar"] if ids.get("semantic_scholar") else "openalex:" + ids.get("openalex", ""))
-    return {"id": pid, "doi": doi, "title": title, "authors": authors, "year": year, "abstract": abstract, "type": typ, "ids": ids, "metrics": {provider: metrics}, "urls": {"landing": landing or ("https://doi.org/" + doi if doi else ""), "pdf": pdf}, "sources": [{"provider": provider, "fetched_at": now}]}
+    result={"id": pid, "doi": doi, "title": title, "authors": authors, "year": year, "abstract": abstract, "type": typ, "ids": ids, "metrics": {provider: metrics}, "urls": {"landing": landing or ("https://doi.org/" + doi if doi else ""), "pdf": pdf}, "sources": [{"provider": provider, "fetched_at": now}]}
+    kind = work_kind(result)
+    if kind in {"book", "chapter", "thesis"}:
+        resource = data.get("resource") or {}
+        primary = resource.get("primary") if isinstance(resource, dict) else None
+        if isinstance(primary,dict) and isinstance(primary.get("URL"),str) and primary["URL"].startswith("https://"):
+            result["urls"]["landing"] = primary["URL"]
+        numbers = isbns(data.get("ISBN"), data.get("isbn"), data.get("isbn-type"),
+                        (data.get("ids") or {}).get("isbn"), (data.get("externalIds") or {}).get("ISBN"))
+        if numbers:
+            result["isbns"] = numbers
+            if pid == "openalex:" and kind == "book":
+                result["id"] = "isbn:" + numbers[0]
+        for key, value in (("publisher", data.get("publisher")), ("edition", data.get("edition-number") or data.get("edition")),
+                           ("pages", data.get("page")), ("book_title", data.get("container-title") if kind == "chapter" else None)):
+            if isinstance(value, list):
+                value = next(iter(value), None)
+            if value and isinstance(value, (str,int)):
+                result[key] = str(value).strip()
+        editors = [e.get("name") or " ".join(filter(None,(e.get("given"),e.get("family"))))
+                   for e in (data.get("editor") or []) if isinstance(e,dict)]
+        if any(editors):
+            result["editors"] = list(filter(None, editors))
+    source=((data.get('primary_location') or {}).get('source') or {}) if provider=='openalex' else {}
+    venue=source.get('display_name') or data.get('container-title') or data.get('venue')
+    if isinstance(venue,list):venue=next(iter(venue),None)
+    if isinstance(venue,str) and venue.strip():result['venue']=venue.strip()
+    issn=source.get('issn') or data.get('ISSN')
+    if isinstance(issn,str):issn=[issn]
+    if isinstance(issn,list) and issn:result['issn']=issn
+    return result
 
 
 def _search_hits(provider, raws):
@@ -212,9 +252,12 @@ def _search_hits(provider, raws):
 
 def merge_papers(a: dict, b: dict) -> dict:
     result = dict(a)
-    for key in ("doi", "title", "authors", "year", "abstract", "type"):
+    for key in ("doi", "title", "authors", "year", "abstract", "type", "venue", "issn",
+                "publisher", "edition", "book_title", "editors", "pages"):
         if not result.get(key) and b.get(key):
             result[key] = b[key]
+    if a.get("isbns") or b.get("isbns"):
+        result["isbns"] = isbns(a.get("isbns"), b.get("isbns"))
     for key in ("ids", "metrics"):
         result[key] = {**a.get(key, {}), **b.get(key, {})}
     result["urls"] = {k: a.get("urls", {}).get(k) or b.get("urls", {}).get(k, "") for k in ("landing", "pdf")}
@@ -290,6 +333,13 @@ class ProviderClient:
         if self.request_deadline is not None and time.monotonic() >= self.request_deadline:
             raise ProviderError(provider, "time_budget")
 
+    def _request_key(self, provider, endpoint, params, headers):
+        email = self.settings.get("crossref_mailto") or self.settings.get("email") or self.config.get("email")
+        if email and provider in ("crossref", "openalex"):
+            params["mailto"] = email
+        # Secret values are included only in a hash, never in cached/logged URLs.
+        return hashlib.sha256(json.dumps([provider, endpoint, params, headers], sort_keys=True).encode()).hexdigest()
+
     def _request(self, provider: str, endpoint: str, params: dict | None = None) -> dict:
         params = dict(params or {})
         headers = {}
@@ -301,11 +351,7 @@ class ProviderClient:
             key = self._setting(provider, "api_key") or os.getenv("OPENALEX_API_KEY")
             if key:
                 params["api_key"] = key
-        email = self.settings.get("crossref_mailto") or self.settings.get("email") or self.config.get("email")
-        if email and provider in ("crossref", "openalex"):
-            params["mailto"] = email
-        # Secret values are included only in a hash, never in cached/logged URLs.
-        cache_key = hashlib.sha256(json.dumps([provider, endpoint, params, headers], sort_keys=True).encode()).hexdigest()
+        cache_key = self._request_key(provider, endpoint, params, headers)
         now = time.time()
         with self._db() as db:
             cached = db.execute("SELECT payload,fetched FROM cache WHERE key=? AND expires>?", (cache_key, now)).fetchone()
@@ -378,6 +424,72 @@ class ProviderClient:
             raise ProviderError(provider, "identifier_mismatch")
         return paper, raw
 
+    @staticmethod
+    def _book_fields(paper, detail, raw, *, historical=False):
+        """Only fill bibliographic gaps. Never change the selected identity."""
+        kind = work_kind(paper)
+        doi = normalize_doi(paper.get("doi"))
+        if not doi or kind not in {"book", "chapter"}:
+            return {}
+        title = norm_title(paper.get("title") or "")
+        subtitle = raw.get("subtitle") or []
+        if isinstance(subtitle, str):
+            subtitle = [subtitle]
+        alternatives = {norm_title(detail["title"]), norm_title(" ".join([detail["title"], *subtitle]))}
+        if (not title or work_kind(detail) != kind or title not in alternatives
+                or normalize_doi(detail.get("doi")) != doi):
+            return {}
+        existing = set(book_isbns(paper))
+        if existing and detail.get("isbns") and existing.isdisjoint(detail["isbns"]):
+            return {}
+        if (kind == "chapter" and paper.get("book_title") and detail.get("book_title")
+                and norm_title(paper["book_title"]) != norm_title(detail["book_title"])):
+            return {}
+        fields = {k:detail[k] for k in ("authors","editors","publisher","book_title","pages","edition","isbns")
+                  if not paper.get(k) and detail.get(k)}
+        urls = {key:url for key,url in detail.get("urls",{}).items()
+                if url and url.startswith("https://") and not (paper.get("urls") or {}).get(key)}
+        # Archived metadata is useful even after its network TTL. Never reuse
+        # expired download links or interpret it as evidence of current access.
+        if urls and not historical:
+            fields["urls"] = urls
+        if fields:
+            fields["sources"] = detail["sources"]
+        return fields
+
+    def cached_book_fields(self, papers):
+        """Batch-read prior exact DOI lookups, including records from pre-ISBN versions."""
+        keys = {}
+        for pid,paper in papers.items():
+            doi = normalize_doi(paper.get("doi"))
+            if doi and work_kind(paper) in {"book","chapter"}:
+                key = self._request_key("crossref", "/works/"+quote(doi, safe=""), {}, {})
+                keys[key] = pid
+        if not keys:
+            return {}
+        result = {}
+        try:
+            with self._db() as db:
+                records = db.execute("""SELECT key,payload,fetched FROM cache
+                    WHERE provider='crossref' AND key IN (SELECT value FROM json_each(?))""",
+                    (json.dumps(list(keys)),)).fetchall()
+        except sqlite3.Error:
+            return {}
+        for key,payload,fetched in records:
+            try:
+                pid = keys[key]
+                raw = _stamp_response(json.loads(payload),"crossref",fetched,served_from_cache=True)["message"]
+                patch = self._book_fields(papers[pid],_paper(raw,"crossref"),raw,historical=True)
+                if patch:
+                    result[pid] = patch
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, OSError):
+                continue
+        return result
+
+    def book_supplement(self, paper):
+        detail, raw = self._lookup(paper["doi"], "crossref")
+        return self._book_fields(paper, detail, raw)
+
     def search(self, title: str, limit: int = 5) -> dict:
         candidates, warnings = {}, []
         for provider in ("semantic_scholar", "openalex", "crossref"):
@@ -425,14 +537,19 @@ class ProviderClient:
         return bool(self._setting("openalex", "api_key") or os.getenv("OPENALEX_API_KEY"))
 
     def search_topic_page(self, query: str, provider: str, *, cursor=None, limit=50,
-                          year_from=None, year_to=None) -> dict:
+                          year_from=None, year_to=None, document_scope="all") -> dict:
         """One source page; errors retain their retry metadata and never imply exhaustion."""
         if not query.strip() or provider not in BASES or not 1 <= limit <= 100:
             raise ValueError("TOPIC_PAGE_INVALID")
         if year_from is not None and year_to is not None and year_from > year_to:
             raise ValueError("YEAR_RANGE_INVALID")
+        number = isbn13(query)
         if provider == "semantic_scholar":
             params = {"query": query, "limit": limit, "offset": cursor or 0, "fields": S2_FIELDS}
+            kinds = {"book":"Book", "chapter":"BookSection", "thesis":"Dissertation",
+                     "article":"JournalArticle,Conference,Review"}
+            if document_scope in kinds:
+                params["publicationTypes"] = kinds[document_scope]
             if year_from is not None or year_to is not None:
                 params["year"] = f"{year_from or ''}-{year_to or ''}"
             payload = self._request(provider, "/paper/search", params)
@@ -456,6 +573,9 @@ class ProviderClient:
             else:
                 params = {"search": query, "per_page": limit, "cursor": cursor or "*"}
             filters = []
+            kinds = {"book":"book", "chapter":"book-chapter", "thesis":"dissertation", "article":"article|review"}
+            if document_scope in kinds:
+                filters.append("type:" + kinds[document_scope])
             if year_from is not None: filters.append(f"from_publication_date:{year_from}-01-01")
             if year_to is not None: filters.append(f"to_publication_date:{year_to}-12-31")
             if filters: params["filter"] = ",".join(filters)
@@ -473,6 +593,13 @@ class ProviderClient:
             params = {"query.bibliographic": query, "rows": limit, "cursor": cursor or "*",
                       "sort": "relevance", "order": "desc"}
             filters = []
+            kinds = {"book":("book","monograph","edited-book","reference-book"),
+                     "chapter":("book-chapter","book-section","book-part"),
+                     "thesis":("dissertation",), "article":("journal-article","proceedings-article")}
+            filters.extend("type:" + kind for kind in kinds.get(document_scope, ()))
+            if number:
+                params.pop("query.bibliographic")
+                filters.append("isbn:" + number)
             if year_from is not None: filters.append(f"from-pub-date:{year_from}-01-01")
             if year_to is not None: filters.append(f"until-pub-date:{year_to}-12-31")
             if filters: params["filter"] = ",".join(filters)
@@ -482,15 +609,31 @@ class ProviderClient:
             raws, nxt = payload["items"], payload.get("next-cursor")
             if len(raws) < limit: nxt = None
         hits = _search_hits(provider,raws)
+        invalid_count = len(raws) - len(hits)
+        if number:
+            hits = [(rank, item) for rank, item in hits if number in book_isbns(item)]
+        if document_scope != "all":
+            hits = [(rank, item) for rank, item in hits if work_kind(item) == document_scope]
         papers = [paper for _,paper in hits]
         if not raws: nxt = None
         return {"candidates": papers, "cursor": nxt, "exhausted": nxt is None,
-                "invalid_count":len(raws)-len(papers), "rank_positions":[index+1 for index,_ in hits],
+                "invalid_count":invalid_count, "rank_positions":[index+1 for index,_ in hits],
                 "raw_count": len(raws), "provider": provider}
 
     def resolve(self, identifier: str) -> dict:
         warnings = []
         value = str(identifier).strip()
+        number = isbn13(value)
+        if number:
+            try:
+                page = self.search_topic_page(number, "crossref", limit=25, document_scope="book")
+            except ProviderError as error:
+                return {"status":"unresolved", "paper":None, "candidates":[], "warnings":[str(error)]}
+            books = page["candidates"]
+            if len(books) == 1:
+                return {"status":"resolved", "paper":books[0], "candidates":[], "warnings":[]}
+            return {"status":"ambiguous" if books else "unresolved", "paper":None,
+                    "candidates":books, "warnings":[] if books else ["未查到此 ISBN 对应的整书记录。"]}
         if value.lower().endswith(".pdf") and Path(value).is_file():
             try:
                 meta = extract_pdf_metadata(value)

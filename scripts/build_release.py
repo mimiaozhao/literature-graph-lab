@@ -4,13 +4,13 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.3.0'
 FILES = ['AGENTS.md', 'THIRD_PARTY_NOTICES.md', '.gitignore', 'pyproject.toml',
          'setup.ps1', 'setup-reader.ps1', 'start-reader.cmd', 'start-reader.ps1',
-         'start-library.ps1', 'stop.ps1', 'deploy.ps1', 'requirements.lock.txt',
+         'start-library.ps1', 'start-library.cmd', 'stop.ps1', 'deploy.ps1', 'requirements.lock.txt',
          'requirements-reader.lock.txt', 'config.example.json', 'scripts/build_release.py',
          'tests/test_zotero_selection.py', 'tests/test_zotero_import.py',
-         'tests/test_zotero_client.py']
+         'tests/test_zotero_client.py', 'tests/test_first_use.py', 'tests/test_browser_options.py',
+         'tests/test_repository_download.py', 'tests/test_book_expansion.py']
 PATTERNS = {
     'litgraph': ['**/*.py', '*.cjs', '*.json', 'vendor/**/*'],
     'litreading': ['**/*.py', 'requirements.txt'],

@@ -9,7 +9,7 @@ from litgraph.store import now
 
 
 class WorkflowWorkers:
-    LANES = ('review', 'expansion', 'background')
+    LANES = ('review', 'proposals', 'expansion', 'suggestions', 'background')
 
     def __init__(self, scheduler):
         self.scheduler = scheduler
@@ -25,7 +25,7 @@ class WorkflowWorkers:
     @staticmethod
     def lane(kind):
         if kind=="dual_review":return "review"
-        return kind if kind in {'review', 'expansion'} else 'background'
+        return kind if kind in {'review','proposals','expansion','suggestions'} else 'background'
 
     def active(self):
         with self.lock:

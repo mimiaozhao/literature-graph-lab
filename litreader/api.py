@@ -19,7 +19,9 @@ class Request(BaseModel):
 
 class SearchRequest(Request):
     query: str = Field(max_length=20000)
-    field: Literal["auto", "title", "author", "doi", "phrase"] = "auto"
+    field: Literal["auto", "title", "author", "doi", "phrase","source","card","layer","content"] = "auto"
+    operator: Literal["all","any"]="all"
+    directions:list[str]=Field(default_factory=list,max_length=400)
     compact: bool = False
     document_type: Literal["book","review","research","article","unknown"] | None = None
     offset: int = Field(0, ge=0)
@@ -59,6 +61,11 @@ class CandidateRequest(Request):
 class ConfigRequest(Request):
     profile: dict
     expected_revision: int = Field(ge=0)
+
+class InstitutionRequest(Request):
+    name: str = Field(max_length=200)
+    entity_id: str = Field(max_length=2048)
+    expected_revision: str = Field(min_length=1, max_length=128)
 
 
 class RevisionRequest(Request):
@@ -178,6 +185,12 @@ def mount_reader_api(app, lab, service=None):
     router = APIRouter(prefix="/api/v1/reader", tags=["reader"])
     from .knowledge_api import mount as mount_knowledge
     mount_knowledge(router,service)
+    from .workspace_api import mount as mount_workspace
+    mount_workspace(router,service)
+    from .citation_api import mount as mount_citations
+    mount_citations(router,service)
+    from .local_recovery import mount as mount_local_recovery
+    mount_local_recovery(router,service)
 
     @router.get("/zotero/search")
     def zotero_search(q: str = Query("", max_length=1000), offset: int = Query(0, ge=0),
@@ -245,11 +258,15 @@ def mount_reader_api(app, lab, service=None):
     def processing_preview(body:SelectionPreview):return service.selection_preview(**body.model_dump())
 
     @router.get('/processing/selection')
-    def processing_selection(scope: Literal['latest', 'all']):
+    def processing_selection(scope: Literal['latest', 'all', 'zotero'], source_id: str | None = None):
         from .catalog import selection_preview
         if scope == 'all':
             return selection_preview(service)
-        source = service.expansion.latest_added()
+        if scope == 'zotero':
+            source = {'id': source_id, 'title': '已关联的 Zotero 个人文库',
+                      'ids': lab.zotero_paper_ids(source_id)}
+        else:
+            source = service.expansion.latest_added()
         if source is None:
             raise ValueError('暂无新增成功的扩充批次。')
         result = selection_preview(service, source['ids'])
@@ -302,6 +319,16 @@ def mount_reader_api(app, lab, service=None):
     @router.get("/readings/{reading_id}/source-map")
     def source_map(reading_id: str):
         return service.source_map(reading_id)
+
+    @router.get("/institution")
+    def institution():
+        from .platform_access import institution_profile
+        return institution_profile(lab.config)
+
+    @router.put("/institution")
+    def update_institution(body: InstitutionRequest):
+        from .platform_access import save_institution
+        return save_institution(lab, **body.model_dump())
 
     @router.get("/config")
     def configuration():

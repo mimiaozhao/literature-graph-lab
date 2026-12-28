@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import Query,UploadFile,File,Form,Response,Request
 from pydantic import BaseModel,ConfigDict,Field
 from .proposal_documents import MAX_FILE
+from .research_space import Options
 
 
 class Body(BaseModel):
@@ -12,6 +13,7 @@ class Body(BaseModel):
 
 
 class TraceStart(Body):
+    options:Options|None=None
     question:str=Field(min_length=1,max_length=20000)
     depth:Literal["standard","deep"]="standard"
     request_id:str=Field(min_length=1,max_length=200)
@@ -42,6 +44,20 @@ class GrantEdit(Body):
     expected_revision:int=Field(ge=1)
     objective:int=Field(ge=0)
     changes:dict
+
+
+class GrantSupplement(Body):
+    expected_revision:int=Field(ge=1)
+    request_id:str=Field(min_length=1,max_length=200)
+    assets:list[str]=Field(min_length=1,max_length=30)
+    sections:list[str]=Field(min_length=1,max_length=150)
+
+
+class ConfirmGrant(Body):
+    expected_revision:int
+    matrix_hash:str
+    matrix:dict
+    resolutions:list[str]=Field(default_factory=list)
 
 
 def download(data,name,media):
@@ -90,9 +106,10 @@ def mount(router,service):
         return {"sessions":grants.history()}
 
     @router.get("/proposals/template")
-    def default_template(format:Literal["fields","docx"]="fields"):
+    def default_template(format:Literal["fields","docx"]="fields",kind:Literal["science","engineering","general"]|None=None):
         from .proposal_documents import basic_template,template_fields,paragraph_catalog
-        blob=basic_template("自然科学基金项目正文示例")
+        from .grant_design import template,TITLES
+        blob=template(TITLES[kind]+'正文示例',kind) if kind else basic_template("自然科学基金项目正文示例")
         if format=="docx":
             return download(blob,"research-grant-template.docx","application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         return {"fields":template_fields(blob),"paragraphs":paragraph_catalog(blob)}
@@ -100,8 +117,14 @@ def mount(router,service):
     @router.get("/proposals/{sid}")
     def proposal(sid:str,version:int|None=Query(None,ge=1)):
         s=grants.version(sid,version)
-        return {**grants.summary(s),**{k:s.get(k) for k in ("version","matrix","sections","drafts","trace_id","latest_version")},
+        return {**grants.summary(s),**{k:s.get(k) for k in ("version","matrix","sections","drafts","trace_id","latest_version",
+                "matrix_hash","grant_type","guide_checks","guide_conflicts","guide_resolutions","context_id","options",
+                "missing","whole_checks","language_audit","linked","workflow_version","workspace","body_fields","support_checks")},
                 "versions":[h["version"] for h in s["history"]]+[s["latest_version"]]}
+
+    @router.post("/proposals/{sid}/confirm")
+    def confirm(sid:str,body:ConfirmGrant):
+        return grants.confirm(sid,body.expected_revision,body.matrix_hash,body.matrix,body.resolutions)
 
     @router.post("/proposals/{sid}/control")
     def control_proposal(sid:str,body:Control):
@@ -111,12 +134,16 @@ def mount(router,service):
     def revise(sid:str,body:GrantEdit):
         return grants.revise(sid,body.expected_revision,body.objective,body.changes)
 
+    @router.post("/proposals/{sid}/supplement")
+    def supplement(sid:str,body:GrantSupplement):
+        return grants.supplement(sid,body.expected_revision,body.assets,body.sections,body.request_id)
+
     @router.get("/proposals/{sid}/sources/{ref}")
     def grant_source(sid:str,ref:str,version:int|None=Query(None,ge=1)):
         return grants.source(sid,ref,version)
 
     @router.get("/proposals/{sid}/export")
-    def export_proposal(sid:str,format:Literal["docx","md","json"]="docx",version:int|None=Query(None,ge=1)):
+    def export_proposal(sid:str,format:Literal["docx","md","json"]="docx",version:int|None=Query(None,ge=1),allow_draft:bool=False):
         types={"docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                "md":"text/markdown","json":"application/json"}
-        return download(grants.export(sid,format,version),sid+"."+format,types[format])
+        return download(grants.export(sid,format,version,allow_draft),sid+"."+format,types[format])

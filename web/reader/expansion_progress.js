@@ -38,8 +38,10 @@ export class ExpansionProgress {
     const c=s.counts,rows=s.results||[],pending=rows.filter(r=>['reserved','waiting_user'].includes(r.status));
     const signature=JSON.stringify([s.id,s.phase,s.used,c,pending.map(r=>[r.paper_id,r.status])]);
     if(signature!==this.signature){this.signature=signature;this.observedAt=Date.now();}
-    this.summary.textContent=`已新增并核验 ${c.success} / ${s.target_count} 篇 · 剩余 ${Math.max(0,s.target_count-c.success)} 篇`;
-    this.bar.max=s.target_count;this.bar.value=c.success;
+    const existing=s.lookup||s.related?c.existing:0;
+    this.summary.textContent=existing?`已找到 ${c.success+existing} / ${s.target_count} 条 · 新增 ${c.success} · 已有正文 ${existing}`
+      :`已新增并核验 ${c.success} / ${s.target_count} 篇 · 剩余 ${Math.max(0,s.target_count-c.success)} 篇`;
+    this.bar.max=s.target_count;this.bar.value=c.success+existing;
     this.stats.replaceChildren();
     const retrying=s.phase==='downloading'?c.waiting_user:0;
     for(const [name,value] of [['已找到候选',s.candidate_total||0],['已筛选',s.used.candidates],['已有正文',c.existing],['失败 / 待核验',c.failed],['本批待返回',c.reserved+retrying],['等待处理',c.waiting_user-retrying]]){

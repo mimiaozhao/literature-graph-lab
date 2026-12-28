@@ -1,14 +1,17 @@
-import {EvidenceWorkspace} from './evidence_workspace.js?v=20261212-audit';
+import {EvidenceWorkspace} from './evidence_workspace.js?v=20261218';
+import {contextDialog,taskDialog,languageSettings} from './workbench.js?v=20261218.2';
+import {button} from './research_tools.js?v=20261218';
 import {api, readerAPI} from './api.js';
 import {queueSummary} from './workflow_queue.js?v=20261212-audit';
 import {$, el, empty, list, enc, notice, action, title, remember, recalled} from './ui.js';
-import {ReadingWorkspace} from './reading.js?v=20261215-search2';
-import {ProcessingWorkspace} from './processing.js?v=20261212-audit';
-import {DualReviewWorkspace} from './dual_reviews.js?v=20261212';
-import {SettingsWorkspace} from './settings.js?v=20261212-audit';
-import {NoveltyWorkspace} from './novelty.js?v=20261212-audit';
-import {ExpansionWorkspace} from './expansion.js?v=20261215-search';
-import {LibraryWorkspace} from './library_workspace.js?v=20261215-search';
+import {ReadingWorkspace} from './reading.js?v=1227';
+import {ProcessingWorkspace} from './processing.js?v=0.4.0';
+import {DualReviewWorkspace} from './dual_reviews.js?v=1227';
+import {SettingsWorkspace} from './settings.js?v=0.4.0';
+import {NoveltyWorkspace} from './novelty.js?v=20261218';
+import {ExpansionWorkspace} from './expansion.js?v=0.5.0';
+import {LibraryWorkspace} from './library_workspace.js?v=0.4.0';
+import {citationDialog} from './citation_map.js?v=1227';
 
 let currentView = null, graphID = null, graphRequest=0, polling = false, queuePolling = false, readingInitialized = false;
 const navMore=document.querySelector('.nav-more');
@@ -37,7 +40,7 @@ const navigate = (view, {push=false,syncSession=true,reviewSelection,reviewTrace
   closeQueue();
   currentView = view; document.querySelectorAll('main>.view').forEach(node => { node.hidden = node.id !== 'view-' + view; });
   document.querySelectorAll('[data-view]').forEach(button => { button.classList.toggle('active', button.dataset.view === view); button.setAttribute('aria-current', button.dataset.view === view ? 'page' : 'false'); });
-  remember('view', view);
+  if(!reading.embedded)remember('view', view);
   expandNavigation(false);
   const route=new URL(location.href);route.searchParams.set('view',view);
   if(!['trace','proposals'].includes(view)||view!==new URL(location.href).searchParams.get('view'))route.searchParams.delete('task');
@@ -61,7 +64,12 @@ const navigate = (view, {push=false,syncSession=true,reviewSelection,reviewTrace
     action(null,()=>catalogQuery?library.catalog.preset({q:catalogQuery}):library.init());
   }
   if(view==='research-map')action(null,()=>library.initMap());
-  if (view === 'processing') action(null, () => Promise.all([processing.load(),processing.poll()]));
+  if (view === 'processing') action(null,async()=>{
+    processing.checkZotero();
+    if(taskID==='zotero-import')processing.showZotero();
+    await Promise.all([processing.load(),processing.poll()]);
+    if(taskID&&currentView==='processing'&&taskID.startsWith('readerbatch_'))await processing.inspectBatch(taskID);
+  });
   if (view === 'expansion') action(null, async() => {
     const initialized=expansion.initialized;
     await expansion.init();
@@ -83,7 +91,7 @@ const navigate = (view, {push=false,syncSession=true,reviewSelection,reviewTrace
   }
   if (view === 'reading') {
     requestAnimationFrame(() => reading.pdf.refresh());
-    if (!readingInitialized) { readingInitialized = true; action(null, () => reading.search('')); }
+    if (!readingInitialized) { readingInitialized = true; action(null, () => reading.search($('topic-query').value)); }
   }
   if(view==='graph'){
     const id=route.searchParams.get('graph');
@@ -116,10 +124,21 @@ const openGraph = async paperID => {
   navigate('graph',{push:true});
 };
 const reading = new ReadingWorkspace({navigate,openGraph});
+const openCitations=seed=>citationDialog(seed,reading,navigate);
+const chain=button('引文追溯',()=>{if(!reading.current?.paper_id)throw Error('请先打开一篇文献。');openCitations(reading.current.paper_id);});
+chain.id='paper-lineage';chain.hidden=true;
+$('paper-graph').before(chain);
+$('graph-back').before(button('引文追溯',async()=>{
+  const v=graphID?await api('/graphs/'+enc(graphID)):null;
+  openCitations(v?.seed_id);
+}));
+document.addEventListener('citation-open',e=>openCitations(e.detail?.id));
 const writingViews={trace:new EvidenceWorkspace(false,reading,reviewTrace=>navigate('review',{push:true,reviewTrace})),proposals:new EvidenceWorkspace(true,reading)};
 $('open-trace').onclick=()=>action(null,async()=>{navigate('trace',{push:true});writingViews.trace.prefill($('topic-query').value);});
 const library=new LibraryWorkspace({reading,navigate});
 const processing = new ProcessingWorkspace({openReading:rid => reading.openID(rid),openGraph,
+  onZotero:()=>navigate('library',{push:true,taskID:'zotero'}),
+  onImported:()=>{library.catalog.loadedAt=0; if(currentView==='library')action(null,()=>library.catalog.load(false,true));},
   onReady:() => { reading.search(reading.query || '').catch(error => notice(error.message,true)); reviews.poll().catch(error => notice(error.message,true)); settings.refreshStatus().catch(() => {}); }});
 const reviews=new DualReviewWorkspace(()=>navigate('library',{push:true}));
 $('config-apply-review').hidden=true;
@@ -128,16 +147,19 @@ const expansion = new ExpansionWorkspace({onProcess:async session=>{
   navigate('processing',{push:true});
   if(session)await processing.selectBulk('latest',{id:session.id,title:session.prompt,
     ids:[...new Set(session.results.filter(row=>row.status==='success').map(row=>row.paper_id))]});
-},onBrowser:()=>navigate('graph'),onSettings:()=>navigate('settings')});
+},onSettings:section=>{
+  navigate('settings',{push:true});
+  if(section==='institution')settings.showInstitution();
+}});
 const settings = new SettingsWorkspace({onDefaults:defaults=>reviews.defaults={...defaults},onStatus:renderStatus,
   onBatch:() => processing.poll(),applyReview:async()=>{}});
 
 function renderStatus(status) {
   processing.monitor.setExecutor(status.codex);
   const codex = status.codex || {}, translation = status.translation || {}, badge = $('service-status');
-  badge.classList.toggle('ready', !!codex.ready && !!translation.ready); badge.classList.toggle('attention', !codex.ready || !translation.ready);
-  badge.querySelector('span').textContent = !codex.ready ? 'Codex 待配置' : !translation.ready ? '翻译待安装' : '本地服务已连接';
-  badge.title = [codex.ready ? 'Codex 已登录' : codex.error || 'Codex 待配置', translation.ready ? '离线翻译已就绪' : '离线翻译模型待安装'].join('\n');
+  badge.classList.toggle('ready', !!codex.ready); badge.classList.toggle('attention', !codex.ready);
+  badge.querySelector('span').textContent = codex.ready ? '本地服务已连接' : 'Codex 待配置';
+  badge.title = [codex.ready ? 'Codex 已登录' : '点击设置 Codex 解读', translation.ready ? '离线翻译已就绪' : '可在设置中选装离线翻译'].join('\n');
 }
 document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => {
   expandNavigation(false);
@@ -145,6 +167,31 @@ document.querySelectorAll('[data-view]').forEach(button => button.onclick = () =
   navigate(button.dataset.view,{push:true});
 });
 $('service-status').onclick = () => { navigate('settings',{push:true}); action(null, () => settings.refreshStatus()); };
+const languagePane=languageSettings();
+document.querySelector('.settings-nav')?.after(languagePane);
+document.addEventListener('research-open',e=>action(null,async()=>{
+  const p=e.detail;
+  if(p.where==='citations')return openCitations(p.id);
+  if(p.where==='contexts')return contextDialog(p.id);
+  if(p.where==='reading'&&p.entry){
+    if(reading.embedded){window.open('/reader/?view=reading&reading='+enc(p.entry.reading_id),'_blank','noopener');return;}
+    return reading.openID(p.entry.reading_id,p.entry);
+  }
+  if(p.taskID)return navigate(p.where,{push:true,taskID:p.taskID});
+  if(p.where==='review'){
+    const key='review:new',prior=recalled(key,{})||{};
+    if(prior.question&&p.question&&prior.question!==p.question&&!confirm('使用这次的研究问题替换未提交的综述主题？'))return;
+    remember(key,{...prior,source:'',selected:[],reading_ids:null,evidence_trace_id:null,question:p.question||prior.question||'',
+      options:{...prior.options,context_id:p.context_id||null,set_id:p.set_id||null,directions:p.directions||[]}});
+    navigate('review',{push:true,taskID:'new'});return;
+  }
+  if(writingViews[p.where]){
+    const w=writingViews[p.where];
+    if(!w.ready)w.setup();
+    if(p.question&&w.question.value&&w.question.value!==p.question&&!confirm('使用当前问题替换已暂存的题目？其他材料将保留。'))return;
+    navigate(p.where,{push:true,taskID:'new'});w.useContext(p);
+  }
+}));
 $('graph-back').onclick = () => navigate('reading',{push:true});
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin||event.source!==$('graph-frame').contentWindow)return;
@@ -195,13 +242,12 @@ function showQueue(){
     menu.append(el('p','',queueSummary(q)));
     for(const row of tasks)if(actions[row.kind]&&row.kind!=='batch')jump(row.label,actions[row.kind],row.id);
     if(list(q.jobs).some(j=>j.kind==='zotero_read'))jump('查看 Zotero 选文','library','zotero');
-    if(list(q.jobs).some(j=>j.kind==='zotero_import')){
-      const imports=el('a','text-button','查看 Zotero 导入 ↗');
-      imports.href='/library#zotero-jobs';imports.target='_blank';imports.rel='noopener';menu.append(imports);
-    }
+    if(list(q.jobs).some(j=>j.kind==='zotero_import'))jump('查看 Zotero 导入','processing','zotero-import');
     const graphs=new Set(list(q.jobs).filter(j=>j.graph_id).map(j=>j.graph_id));
     for(const id of graphs)jump('查看图谱任务','graph',id);
   }else menu.append(el('p','muted','暂时无法获取队列，正在重试。'));
+  menu.append(button('全部任务与失败处理',()=>{closeQueue();taskDialog(navigate);},'button primary'));
+  menu.append(button('研究记录与证据集合',()=>{closeQueue();return contextDialog();},'text-button'));
   jump('查看文献处理进度','processing');
   menu.hidden=false;$('global-queue').setAttribute('aria-expanded','true');
 }

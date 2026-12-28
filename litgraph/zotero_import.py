@@ -17,6 +17,8 @@ import uuid
 from .downloads import validate_pdf
 from .providers import norm_title
 from .store import dumps, doi_normalize, now
+from .zotero_client import ZoteroError
+from .books import isbns, work_kind
 
 
 CHILD_TYPES = {"attachment", "note", "annotation"}
@@ -75,7 +77,14 @@ def mapped_paper(raw, source_id):
     creators = data.get("creators", [])
     authors = [c.get("name") or " ".join(filter(None, (c.get("firstName"), c.get("lastName"))))
                for c in creators if c.get("creatorType") in ("author", "bookAuthor", "inventor")]
-    return {"id": source_id + ":" + key, "doi": doi or None,
+    book = {}
+    if work_kind(data) in {"book", "chapter", "thesis"}:
+        book = {"isbns": isbns(data.get("ISBN")), "edition": data.get("edition"),
+                "publisher": data.get("publisher") or data.get("university"),
+                "book_title": data.get("bookTitle"), "pages": data.get("pages"),
+                "editors": [c.get("name") or " ".join(filter(None, (c.get("firstName"), c.get("lastName"))))
+                            for c in creators if c.get("creatorType") == "editor"]}
+    return {**book, "id": source_id + ":" + key, "doi": doi or None,
             "title": data.get("title") or "未命名文献", "authors": authors,
             "year": int(date.group(0)) if date else None,
             "abstract": data.get("abstractNote", ""), "type": data.get("itemType"),
@@ -138,6 +147,46 @@ class ZoteroImportMixin:
             totals.setdefault(key, 0)
         return dict(totals), inventory
 
+    def _zotero_links(self):
+        # Old imports may point to paper IDs that have since merged by DOI.
+        with self.store.tx() as db:
+            return db.execute("""
+                SELECT json_extract(z.data,'$.source_id') AS source_id, p.id AS paper_id
+                FROM records z
+                LEFT JOIN aliases a ON a.alias=json_extract(z.data,'$.paper_id')
+                JOIN papers p ON p.id=coalesce(a.paper_id,json_extract(z.data,'$.paper_id'))
+                WHERE z.kind='zotero_items' AND json_extract(z.data,'$.status')='imported'
+                  AND json_extract(z.data,'$.library_id')='users/0'
+                ORDER BY z.rowid DESC
+            """).fetchall()
+
+    def zotero_paper_ids(self, source_id):
+        if not source_id:
+            raise ValueError("请指定已关联的 Zotero 个人文库。")
+        return list(dict.fromkeys(row["paper_id"] for row in self._zotero_links()
+                                  if row["source_id"] == source_id))
+
+    def zotero_status(self):
+        client = self._new_zotero_client()
+        try:
+            status = {**client.probe(), "ready": True, "code": "ready", "message": "本机 Zotero 已连接。"}
+        except ZoteroError as exc:
+            status = {"ready": False, "code": exc.code, "message": str(exc),
+                      "source_id": None, "source_label": None}
+        finally:
+            client.close()
+        source_id = status["source_id"]
+        links = self._zotero_links()
+        imports = self.jobs(kind="zotero_import")
+        latest = next((job for job in imports if job["status"] in {"queued", "running", "pausing"}),
+                      imports[0] if imports else None)
+        completed = next((job for job in imports if job["status"] == "completed"
+                          and (job.get("result") or {}).get("source_id") == source_id), None)
+        return {**status, "total_linked": len(links),
+                "linked_count": sum(row["source_id"] == source_id for row in links) if source_id else 0,
+                "last_synced_at": completed["updated_at"] if completed else None,
+                "latest_job": self.public_job(latest) if latest else None}
+
     def zotero_preview(self):
         client = self._new_zotero_client()
         try:
@@ -162,13 +211,18 @@ class ZoteroImportMixin:
                 source.close()
         return str(path)
 
-    def import_zotero(self, *, wait=False, timeout=3600):
+    def import_zotero(self, *, wait=False, timeout=3600, source_id=None):
         with self._lock:
-            active = next((j for j in self.jobs() if j["kind"] == "zotero_import"
-                           and j["status"] in ("queued", "running", "pausing")), None)
+            active = next((j for j in self.jobs(kind="zotero_import")
+                           if j["status"] in ("queued", "running", "pausing")), None)
+            if active and source_id and active["params"].get("source_id") not in (None, source_id):
+                raise ValueError("另一份 Zotero 文库正在导入，请等待完成后重新预览。")
             if active is None:
                 backup = self._backup_zotero_destination()
-                active = self._new_job("zotero_import", None, {"library": "personal", "copy_pdfs": True},
+                params = {"library": "personal", "copy_pdfs": True}
+                if source_id:
+                    params["source_id"] = source_id
+                active = self._new_job("zotero_import", None, params,
                                        {"index": 0, "stage": "snapshot", "backup_path": backup})
         return self.wait(active["id"], timeout) if wait else active
 
@@ -208,6 +262,12 @@ class ZoteroImportMixin:
                     "action": "conflict", "error": "source_doi_conflict"}
         if prior and prior.get("fingerprint") == fingerprint and existing and prior.get("status") != "identity_conflict":
             paper = existing[0]
+            # Reimporting an unchanged legacy record should still recover its
+            # missing ISBN, edition and book/section context.
+            missing = {field:incoming[field] for field in ("isbns","edition","book_title","publisher","editors","pages")
+                       if incoming.get(field) and not paper.get(field)}
+            if missing:
+                paper = self.store.upsert_paper({"id":paper["id"], **missing})
             action = "created" if prior.get("created_by_job") == jid else "duplicate"
         else:
             if existing:
@@ -222,7 +282,7 @@ class ZoteroImportMixin:
                     elif old.get(field):
                         incoming.pop(field)
             paper = self.store.upsert_paper(incoming)
-            action = "linked" if existing else "created"
+            action = "linked" if existing or paper["id"] != sid else "created"
         record.update(paper_id=paper["id"], status="imported",
                       created_by_job=(prior or {}).get("created_by_job") or (jid if action == "created" else None))
         self.store.put("zotero_items", record)
@@ -307,6 +367,9 @@ class ZoteroImportMixin:
                 file_id = "zfile_" + digest([paper["id"] if paper else sid, sha])
                 prior_file = self._get_optional("files", file_id)
                 identity_fingerprint = digest([paper.get("doi"), paper.get("title")]) if paper else None
+                if paper and work_kind(paper) in {"book", "chapter"}:
+                    identity_fingerprint = digest([identity_fingerprint, paper.get("type"), paper.get("isbns"),
+                                                   paper.get("edition"), paper.get("authors"), paper.get("editors")])
                 if prior_file and prior_file.get("identity_fingerprint") == identity_fingerprint:
                     check = {"valid": prior_file.get("identity_status") == "verified",
                              "identity_status": prior_file["identity_status"], "error": prior_file.get("error", ""),
@@ -338,6 +401,9 @@ class ZoteroImportMixin:
             client = self._new_zotero_client()
             try:
                 snapshot = client.snapshot()
+                expected = job["params"].get("source_id")
+                if expected and snapshot["source_id"] != expected:
+                    raise ZoteroError("预览后切换了 Zotero 文库，请重新预览当前文库再导入。")
                 totals, inventory = self._zotero_inventory(client, snapshot)
                 snapshot.update(source_totals=totals, attachment_inventory=inventory)
             finally:
@@ -411,13 +477,18 @@ class ZoteroImportMixin:
         state["retry_parent_keys"] = []
         if not self._checkpoint(jid, state, progress=94, message="正在核对附件与默认正文"):
             return
-        receipts = [r for r in self.store.list("zotero_import_results") if r["job_id"] == jid]
+        with self.store.tx() as db:
+            receipts = [json.loads(row[0]) for row in db.execute(
+                "SELECT data FROM records WHERE kind='zotero_import_results' AND id GLOB ? ORDER BY rowid DESC",
+                (jid + ":*",))]
         papers = sorted({r["paper_id"] for r in receipts if r.get("paper_id")})
         def primary_checkpoint(number, total):
             return self._checkpoint(jid, state, progress=94 + int(5 * number / max(1, total)),
                                     message=f"核对默认正文 {number}/{total}")
         if self.finalize_zotero_primaries(papers, checkpoint=primary_checkpoint) is False:
             return
+        if getattr(self, "_reader", None):
+            self._reader.knowledge.sync_zotero()
         summary = Counter({"bibliographic_items": len(bibliography), "collections": len(snapshot["collections"]),
                            "notes": len(notes), "standalone_pdf": snapshot["source_totals"]["standalone_pdf"]})
         for receipt in receipts:

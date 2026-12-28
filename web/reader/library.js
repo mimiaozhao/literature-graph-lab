@@ -1,5 +1,5 @@
 import {readerAPI} from './api.js';
-import {el,action,notice,safeURL} from './ui.js';
+import {el,action,notice,safeURL,remember,recalled} from './ui.js';
 import {LibraryOverview} from './library_overview.js?v=20261024-reading-fields';
 import {batchDisplayName} from './library_labels.js?v=20261024-batch-labels';
 import {CorpusTree} from './corpus_tree.js?v=20261030-facets';
@@ -52,7 +52,7 @@ export class LibraryWorkspace{
  async open(pid){const token=this.detailToken=(this.detailToken||0)+1;const d=await readerAPI('/library/detail?paper_id='+encodeURIComponent(pid));if(token!==this.detailToken)return;this.current=d;const root=this.detail;root.replaceChildren(el('h2','',d.paper.title));
   const read=el('button','button primary','阅读 PDF 与解读');read.disabled=!d.reading_id&&d.paper.download?.status!=='downloaded';read.onclick=()=>action(read,()=>d.reading_id?this.reading.openID(d.reading_id):this.reading.openPaper(pid));const network=el('button','button secondary','查看本文证据网络');network.onclick=()=>action(network,()=>this.network(pid));root.append(read,network);
   this.drafts??=new Map();
-  const draft=this.drafts.get(pid);
+  const draft=this.drafts.get(pid)||recalled('annotation-draft:'+pid);
   const a={...d.annotation,...draft?.changes};
   const tags=input('个人标签（逗号分隔）');tags.value=(a.tags||[]).join(', ');const note=el('textarea');note.rows=6;note.value=a.note||'';note.setAttribute('aria-label','阅读笔记');note.placeholder='阅读笔记、疑问与后续线索';const state=select('本文阅读状态',[['unread','未读'],['reading','在读'],['read','已读']]);state.value=a.reading_state||'unread';const starred=input('收藏本文','checkbox');starred.checked=!!a.starred;const sl=el('label','checkbox-label','收藏本文');sl.prepend(starred);
   const topics=select('归入主题',this.topics.map(t=>[t.id,t.title]));topics.multiple=true;topics.size=5;for(const o of topics.options)o.selected=(a.topic_ids||[]).includes(o.value);
@@ -79,8 +79,9 @@ export class LibraryWorkspace{
    }
    if(Object.keys(changes).length){
     this.drafts.set(pid,{changes:{...changes},revision:draft?.revision??d.revision});
-    progress.textContent='本页有未保存的修改，切换文献后可继续。';
-   }else{this.drafts.delete(pid);progress.textContent='';}
+    remember('annotation-draft:'+pid,this.drafts.get(pid));
+    progress.textContent='未保存的修改已暂存到本机。';
+   }else{this.drafts.delete(pid);remember('annotation-draft:'+pid,null);progress.textContent='';}
   };
   for(const control of controls)control.addEventListener('input',update);
   if(draft)progress.textContent='已恢复本页尚未保存的修改。';
@@ -93,7 +94,7 @@ export class LibraryWorkspace{
     await readerAPI('/library/annotation',{method:'PUT',body:{
      paper_id:pid,expected_revision:d.revision,data:{...d.annotation,...changes}
     }});
-    this.drafts.delete(pid);progress.textContent='已保存';notice('整理已保存');
+    this.drafts.delete(pid);remember('annotation-draft:'+pid,null);progress.textContent='已保存';notice('整理已保存');
     if(token===this.detailToken)await this.open(pid);
     if(!this.catalog)await this.loadTopics();
     await this.load();await this.overview.load(this.pdf.value);

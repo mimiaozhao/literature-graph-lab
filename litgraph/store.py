@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
+from .books import book_isbns, isbns, work_kind
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -21,10 +22,15 @@ def aliases(p):
     if p.get("doi"): result.add("doi:"+doi_normalize(p["doi"]))
     for kind,value in (p.get("ids") or {}).items():
         if not value: continue
+        if kind.lower() in {"isbn","isbns","isbn10","isbn13"}: continue
         if kind == "doi": result.add("doi:"+doi_normalize(value))
         elif kind in ("semantic_scholar","s2"): result.add("s2:"+str(value).removeprefix("s2:"))
         elif kind == "openalex": result.add("openalex:"+str(value).rsplit("/",1)[-1].removeprefix("openalex:"))
         else: result.add(kind+":"+str(value))
+    if work_kind(p) == "book" and p.get("title"):
+        from .providers import norm_title
+        for number in book_isbns(p):
+            result.add("book-isbn:" + number + ":" + norm_title(p["title"]))
     return result
 
 class Store:
@@ -149,6 +155,8 @@ class Store:
                             if isinstance(val,dict) and isinstance(old[field].get(sub),dict):
                                 old[field][sub].update({k:v for k,v in val.items() if v is not None and v!=""})
                             elif val is not None and val!="": old[field][sub]=val
+                elif field=="isbns":
+                    old[field] = isbns(old.get(field), value)
                 elif field=="sources":
                     old[field]=(old.get(field) or [])+[v for v in value if v not in (old.get(field) or [])]
                 elif field in ("evidence","version_relations"):

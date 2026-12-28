@@ -1,0 +1,52 @@
+/* Pointer gestures are scoped to the PDF, leaving the application zoom untouched elsewhere. */
+#view-reading #pdf-container{overflow-anchor:none;overscroll-behavior:contain;touch-action:pan-x pan-y;scroll-behavior:auto;scrollbar-gutter:stable}
+#view-reading #pdf-container:is([data-mode=hand],[data-mode=area]) *{user-select:none!important;-webkit-user-select:none!important;cursor:inherit!important}
+#pdf-container[data-mode=hand]{cursor:grab}
+#pdf-container[data-mode=area]{cursor:crosshair}
+#view-reading #pdf-container[data-mode=area]{touch-action:none}
+#pdf-container.panning{cursor:grabbing}
+#pdf-container .textLayer ::selection{background:rgba(29,139,133,.26)}
+.motion-tools{display:inline-flex;align-items:center;gap:1px;border:1px solid #d6e1dc;border-radius:7px;padding:2px;background:white}
+.motion-tools .motion-toggle{display:grid;place-items:center;width:29px;height:27px;padding:0;border-radius:4px;color:#435957}
+.motion-tools .motion-toggle[aria-pressed=true]{background:#116357;color:white}
+.motion-toggle svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;width:17px;height:17px}
+.motion-rectangle{position:fixed;background:#1689781a;border:1.5px solid #197b72;border-radius:2px;z-index:125;pointer-events:none}
+.passage-tools{position:fixed;z-index:106;display:flex;align-items:center;background:#143e3d;padding:4px;max-width:calc(100vw - 12px);flex-wrap:wrap;border:1px solid #335756;border-radius:9px;box-shadow:0 5px 20px #16353230}
+.passage-action{background:transparent;border:0;color:#fff;font-size:13px;line-height:1.3;padding:8px 10px;border-radius:5px;white-space:nowrap}
+.passage-action:is(:hover,:focus-visible){background:#346966}
+.passage-tools[hidden],.motion-rectangle[hidden],.reader-recent[hidden]{display:none}
+.reader-recent{display:flex;padding:5px 12px;gap:6px;min-width:0;align-items:center;overflow:auto;scrollbar-width:thin;background:#f7faf8;border-bottom:1px solid #d8e4df;flex:none}
+.reader-recent>*{flex-shrink:0}.reader-recent button{font-size:12px;padding:4px 9px;color:#3b5e57;background:#fff;border:1px solid #dae5e1;border-radius:5px;max-width:clamp(98px,14vw,235px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reader-recent .recent-doc[aria-current=true]{background:#e3f3ed;border-color:#9dcabe;color:#095c4c;opacity:1}
+.reader-recent .recent-doc:hover{border-color:#0e7364}
+.reading-layout .document-heading{padding:11px 14px;gap:9px}
+.document-heading .eyebrow{display:none}
+.reading-layout .document-heading h2{font-size:15px;line-height:1.45}
+.reading-layout .pdf-toolbar{background:#fff;gap:3px;padding:6px 9px;flex-shrink:0}
+.reading-layout .pdf-toolbar #pdf-zoom{font-size:12px;width:87px}
+.reading-layout .document-footer{padding:5px 10px}
+.motion-help{display:grid;grid-template-columns:max-content 1fr;align-items:start;gap:14px 20px;line-height:1.65}
+.motion-help dt{color:#155a50;background:#e9f4f0;padding:2px 9px;border-radius:5px;font-size:13px}
+.motion-help dd{font-size:14px;margin:0;color:#273d39}
+.reader-recent .text-button{margin-left:auto;background:none;border-color:transparent}
+.reading-layout .pdf-find input{font-size:12px}
+#view-reading .pane-divider{touch-action:none}
+@media(max-width:760px){
+  /* Both side panes become overlays and their dividers leave the grid.
+     Without explicit placement the PDF moves into the zero-width first track. */
+  #view-reading.reading-layout{grid-template-columns:0 0 minmax(0,1fr) 0 0;grid-template-rows:minmax(0,1fr)}
+  #view-reading>.document-pane{grid-column:3;grid-row:1;min-width:0}
+  #view-reading>.translation-popup{position:fixed;left:8px;right:8px;top:auto;bottom:8px;max-height:50dvh;width:auto;height:auto;padding:14px;z-index:103;border:1px solid #c8dbd4;border-radius:12px;box-shadow:0 4px 22px #16353230}
+  #view-reading>.translation-popup .translation-original{max-height:14dvh}
+  #view-reading .document-actions{max-width:144px;justify-content:flex-end;align-items:center}
+  #view-reading .document-heading{padding:8px 9px}
+  #view-reading .document-heading h2{font-size:14px}
+  #view-reading .document-heading p{font-size:11px}
+  #view-reading .document-footer{overflow-x:auto;scrollbar-width:thin;gap:5px;flex-shrink:0}
+  #view-reading .document-footer .text-button{font-size:12px;padding:5px 4px;white-space:nowrap}
+  .motion-tools .motion-toggle{width:25px}.reading-layout .pdf-toolbar #pdf-zoom{width:69px;font-size:11px;padding-inline:2px}
+  .reading-layout .pdf-toolbar .toolbar-divider{display:none}
+  .reading-layout .pdf-toolbar .icon-button{width:24px}
+  .passage-action{padding:9px 7px}
+  .reader-recent{padding-inline:7px}
+}

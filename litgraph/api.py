@@ -61,6 +61,13 @@ class PrimaryPdfRequest(BaseModel):
     paper_id:str=Field(min_length=1,max_length=4000)
     file_id:str=Field(min_length=1,max_length=4000)
 
+class BrowserConnectRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    browser: Literal["configured", "edge", "chrome", "brave", "vivaldi", "chromium", "opera"]
+
+class ZoteroImportRequest(BaseModel):
+    source_id: str = Field(min_length=1, max_length=160)
+
 def create_app(root=None,lab=None):
     lab=lab or LiteratureLab(root)
     @asynccontextmanager
@@ -90,7 +97,8 @@ def create_app(root=None,lab=None):
     async def zotero_unavailable(request,exc):return JSONResponse({"detail":str(exc)},status_code=503)
     @app.get("/api/v1/health")
     def health():
-        return {"status":"ok","version":__version__,"root":str(lab.root),"providers":{"semantic_scholar":{"key_configured":bool(lab.config.get("providers",{}).get("semantic_scholar_api_key"))},"openalex":{"key_configured":bool(lab.config.get("providers",{}).get("openalex_api_key"))},"crossref":{"key_required":False}},"institution":lab.config.get("institution",{"name":"北京航空航天大学","route":"campus_ip","access":"not_verified"}),"download":{"engine":"scansci-pdf","version":"1.18.0","proxy_configured":bool(lab.config.get("download",{}).get("proxy"))}}
+        fallback=getattr(lab.downloader,"scihub_enabled",False) is True
+        return {"status":"ok","version":__version__,"root":str(lab.root),"providers":{"semantic_scholar":{"key_configured":bool(lab.config.get("providers",{}).get("semantic_scholar_api_key"))},"openalex":{"key_configured":bool(lab.config.get("providers",{}).get("openalex_api_key"))},"crossref":{"key_required":False}},"institution":lab.config.get("institution",{"name":"","route":"campus_ip","access":"not_verified"}),"download":{"engine":"scansci-pdf","scihub_fallback":fallback,"version":"1.18.0","proxy_configured":bool(lab.config.get("download",{}).get("proxy"))}}
     @app.post("/api/v1/papers/resolve")
     def resolve(body:ResolveRequest):return lab.resolve(body.identifier)
     @app.get("/api/v1/library/papers")
@@ -148,10 +156,18 @@ def create_app(root=None,lab=None):
     @app.get("/api/v1/graphs/{gid}/export")
     def export(gid:str,format:Literal["json","graphml","csv","bibtex","html","evidence"]="json"):
         path=lab.export(gid,format);return FileResponse(path,filename=path.name)
+    @app.get("/api/v1/browser/options")
+    def browser_options():
+        fn = getattr(lab.downloader, "browser_options", None)
+        return fn() if fn else {"browsers": [], "selected": None, "node_available": False,
+                                "can_search_without_browser": True}
     @app.get("/api/v1/browser/status")
     def browser_status():
         fn = getattr(lab.downloader, "browser_status", None)
-        return fn() if fn else {"status": "disabled"}
+        result=fn() if fn else {"status": "disabled"}
+        if getattr(lab.downloader,"scihub_enabled",False) is True:
+            return {**result,"scihub_fallback":True}
+        return result
     @app.get("/api/v1/browser/inspect")
     def browser_inspect(paper_id:str,pii:str=""):
         paper = lab.store.paper(paper_id)
@@ -162,9 +178,11 @@ def create_app(root=None,lab=None):
         fn = getattr(lab.downloader, "inspect_browser_paper", None)
         return fn(paper) if fn else {"status": "disabled", "tabs": []}
     @app.post("/api/v1/browser/connect")
-    def browser_connect():
+    def browser_connect(body: BrowserConnectRequest | None = None):
         fn = getattr(lab.downloader, "connect_browser", None)
-        return fn() if fn else {"status": "disabled"}
+        if not fn:
+            return {"status": "disabled"}
+        return fn(body.browser) if body else fn()
     @app.post("/api/v1/browser/disconnect")
     def browser_disconnect():
         fn = getattr(lab.downloader, "disconnect_browser", None)
@@ -178,10 +196,15 @@ def create_app(root=None,lab=None):
         if body.verify_repository:
             return lab.import_pdf(body.path,body.paper_id,verify_repository=True)
         return lab.import_pdf(body.path,body.paper_id)
+    @app.get("/api/v1/imports/zotero/status")
+    def zotero_status():
+        return lab.zotero_status()
+
     @app.get("/api/v1/imports/zotero/preview")
     def zotero_preview():return lab.zotero_preview()
     @app.post("/api/v1/imports/zotero")
-    def import_zotero():return compact(lab.import_zotero())
+    def import_zotero(body: ZoteroImportRequest | None = None):
+        return compact(lab.import_zotero(source_id=body.source_id) if body else lab.import_zotero())
     @app.get("/api/v1/imports/zotero/{job_id}/report")
     def zotero_report(job_id:str):
         job=lab.job(job_id)

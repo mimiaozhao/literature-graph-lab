@@ -1,5 +1,14 @@
 
 /* Catalogue and research map have distinct jobs; paper tools stay shared. */
+.library-getting-started {display:none}
+#view-library.empty-catalogue .library-getting-started {display:block;padding:clamp(18px,3vw,36px)}
+#view-library.empty-catalogue :is(.catalogue-toolbar,.catalogue-save-view,.library-workbench) {display:none}
+#view-library.empty-catalogue .catalogue-actions > :not(.catalogue-zotero-toggle) {display:none}
+.library-start-actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:16px;margin:20px 0 14px}
+.library-start-choice {background:#f4f9f6;border:1px solid #ccdfd5;border-radius:10px;display:grid;align-content:start;gap:8px;padding:20px;text-align:left;color:#19483d;cursor:pointer}
+.library-start-choice:is(:hover,:focus-visible) {border-color:#29735d;background:#edf7f1}
+.library-start-choice strong {font-size:16px}
+.library-start-choice span {color:#4b665d;font-size:14px;line-height:1.6}
 #view-library .page-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:18px}
 .catalogue-toolbar{padding:18px;margin-bottom:12px}.catalogue-search{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.catalogue-search input[type=search]{flex:1 1 270px;min-width:190px}.catalogue-search select{max-width:190px}
 .catalogue-facets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}.catalogue-facet{border:1px solid #dce4dd;border-radius:9px;background:#f8faf7;padding:10px;min-width:0}.catalogue-facet summary{cursor:pointer;font-size:14px;font-weight:600;color:#365d46}.catalogue-facet-options{display:grid;gap:5px;margin-top:10px;max-height:235px;overflow:auto}.catalogue-facet-options label{display:flex;align-items:flex-start;gap:7px;cursor:pointer;font-size:13px;font-weight:400;margin:0;padding:4px 0}.catalogue-facet-options input{flex:none;margin-top:3px;accent-color:#346f4f}.catalogue-facet-options small{margin-left:auto;color:#78877b;font-variant-numeric:tabular-nums;padding-left:5px}.catalogue-facet-options span{overflow-wrap:anywhere}

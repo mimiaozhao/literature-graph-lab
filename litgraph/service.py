@@ -42,7 +42,24 @@ class LiteratureLab(LibraryMixin, ZoteroImportMixin, GraphDownloadMixin, JobMixi
     def canonical_paper_id(self,paper_id):
         return self.store.canonical(paper_id)
     def resolve(self,identifier):
-        result=self.providers.resolve(str(identifier))
+        from .repository_download import eprint_record_url
+        record = eprint_record_url(str(identifier).strip())
+        if record:
+            # Earlier catalogues stored the legacy PDF URL without the EPrints identifier.
+            from urllib.parse import urlsplit
+            host = urlsplit(record).hostname
+            with self.store.tx() as db:
+                matches = db.execute("""
+                    SELECT id, json_extract(data,'$.urls') FROM papers
+                    WHERE instr(lower(json_extract(data,'$.urls')),?) > 0
+                """, (host,)).fetchall()
+            for pid, raw_urls in matches:
+                urls = json.loads(raw_urls)
+                if any(eprint_record_url(urls.get(field)) == record for field in ("landing","pdf")):
+                    return {"status":"resolved", "paper":self.store.paper(pid), "warnings":[], "candidates":[]}
+            result = self.downloader.resolve_repository(record)
+        else:
+            result=self.providers.resolve(str(identifier))
         if result.get("paper"):
             result["paper"].setdefault("metadata_status","resolved")
             result["paper"]=self.store.upsert_paper(result["paper"])

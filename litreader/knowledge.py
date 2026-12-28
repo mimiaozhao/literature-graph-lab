@@ -67,8 +67,8 @@ class KnowledgeLibrary:
         self.sync_contexts()
         self.organization.invalidate()
 
-    def sync_contexts(self):
-        """Reuse existing classifications and confirmed session relationships."""
+    def sync_zotero(self):
+        """Show newly imported folders even before the first reading is published."""
         with self.lab.store.tx() as source_db:aliases=dict(source_db.execute('SELECT alias,paper_id FROM aliases'))
         canonical=lambda pid:aliases.get(pid,pid)
         with self.db() as db:
@@ -78,9 +78,17 @@ class KnowledgeLibrary:
                 db.execute('INSERT OR REPLACE INTO topics VALUES(?,?,?,?,?,1)',(key,parent,col.get('name',key),'Zotero 分类','zotero'))
             db.execute("DELETE FROM members WHERE origin='zotero'")
             for item in self.lab.store.list('zotero_items'):
-                if not item.get('paper_id'):continue
+                if not item.get('paper_id') or item.get('status')=='identity_conflict':continue
                 for key in item.get('collections',[]):
                     db.execute('INSERT OR IGNORE INTO members VALUES(?,?,?)',('zotero:'+str(item.get('source_id',''))+':'+key,canonical(item['paper_id']),'zotero'))
+        self.organization.invalidate()
+
+    def sync_contexts(self):
+        """Reuse existing classifications and confirmed session relationships."""
+        self.sync_zotero()
+        with self.lab.store.tx() as source_db:aliases=dict(source_db.execute('SELECT alias,paper_id FROM aliases'))
+        canonical=lambda pid:aliases.get(pid,pid)
+        with self.db() as db:
             sessions={s['id']:s for s in self.lab.store.list('reader_reviews')}
             for section in self.lab.store.list('reader_sections'):
                 key='section:'+section['id'];requirement=section.get('requirement',{});sid=section.get('session_id','unknown')

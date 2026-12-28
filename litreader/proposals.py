@@ -15,6 +15,8 @@ from review_writing.store import digest
 from .evidence_flow import WritingFlow
 from .evidence_trace import Audit
 from .evidence_sources import unique,source_url
+from .writing_guard import require_complete,remove_bound_labels,wire_groups
+from . import grant_design
 from .proposal_documents import asset_record,basic_template,fill_template,template_fields
 
 
@@ -54,8 +56,9 @@ class SectionDraft(StrictModel):
 
 class Proposals(WritingFlow):
     kind, lane="reader_grant_proposals","proposals"
-    models={"grant_map":Correspondence,"grant_section":SectionDraft,"grant_audit":Audit}
+    models={"grant_map":Correspondence,"grant_section":SectionDraft,"grant_audit":Audit,**grant_design.MODELS}
     prompts={
+        **grant_design.PROMPTS,
         "grant_map":"依据用户设想、指南及栏目建立论证对应表。每个目标说明科学问题、研究内容、路线、可操作的验证指标、预期成果与受影响的栏目键。指南逐项提取章序、字数和约束。缺少的信息列为待补。修订时保留未涉及的对应行。",
         "grant_section":"只写指定的申报栏目，遵守指南、目标及篇幅。按段落逐句输出。文献事实只引 literature ID；已具备的条件或前期成果只引 team 材料 ID。拟开展工作写将来时，缺资料写 gap。历史申请书只供体例参考。不要手写引文编号。",
         "grant_audit":"独立逐句核对申请书。文献性事实看所引论文原文，申请人已有成果和条件看所引团队材料。对照指南、目标、指标和计划。未经证实的既成事实或混淆实施计划与已取得结果判不通过，指出原因。每句按从1开始的序号给判定。"
@@ -100,7 +103,7 @@ class Proposals(WritingFlow):
         return data,blob
 
     def inputs(self,s):
-        blob=basic_template(s["question"])
+        blob=grant_design.template(s["question"],s["grant_type"]) if s.get('grant_type') else basic_template(s["question"])
         materials=[]
         for aid in s["assets"]:
             data,asset=self.material(s["workspace"],aid)
@@ -115,9 +118,14 @@ class Proposals(WritingFlow):
                                               "location":location,"sha256":data["sha256"],"text":excerpt})
         return blob,materials
 
-    def create(self,question,idea,depth,workspace,assets,mapping,trace_id,request_id):
+    def create(self,question,idea,depth,workspace,assets,mapping,trace_id,request_id,options=None):
         params=dict(question=question.strip(),idea=idea.strip(),workspace=self.workspace_key(workspace),
                     assets=unique(assets),depth=depth,trace_id=trace_id)
+        if options is not None:
+            from .research_space import coerce_budget
+            params.update(coerce_budget(options))
+            params['grant_type']=params['options']['grant_type']
+            if trace_id and params['options'].get('set_id'):raise ValueError('请选择证据集合或已有追查中的一种')
         if not params["question"] or not params["idea"]:raise ValueError("项目题目与研究设想必填")
         if depth not in {"standard","deep"}:raise ValueError("请选择标准或深入追查。")
         def initial():
@@ -139,20 +147,45 @@ class Proposals(WritingFlow):
             if trace_id:
                 trace=self.service.evidence_trace.get(trace_id)
                 if trace["execution_status"]!="completed":raise ValueError("请选择已完成的追查")
-            return {**params,"phase":"evidence","sections":fields,"drafts":{},"audits":{},"history":[],"version":1}
+            extra={}
+            if options is not None:
+                extra={'body_fields':[f for f in fields if not bibliography_field(f)],
+                       'linked':grant_design.linked(self.service,params['options']),'guide_checks':[],
+                       'source_plan':{},'whole_checks':[]}
+            return {**params,**extra,"phase":"evidence","sections":fields,"drafts":{},"audits":{},"history":[],"version":1}
         return self.summary(self.new(request_id,[params,mapping],initial))
+
+    def confirm(self,sid,revision,matrix_hash,matrix,resolutions=None):
+        with self.service.lock:
+            s=self.get(sid)
+            if (s['revision']!=revision or s['phase']!='framework_review' or s['execution_status']!='awaiting_confirmation'
+                    or s['matrix_hash']!=matrix_hash):raise ValueError('项目论证框架已变化，请刷新')
+            resolutions=resolutions or []
+            if len(resolutions)!=len(s['guide_conflicts']) or any(not r.strip() for r in resolutions):
+                raise ValueError('请逐项说明冲突要求的处理办法')
+            verified=grant_design.verify_design(matrix,s['body_fields'],self.service.evidence_trace.get(s['trace_id'])['evidence'])
+            result=self.save(sid,revision,revision=revision+1,phase='sections',execution_status='queued',
+                             matrix=verified,original_matrix=s['matrix'],guide_resolutions=resolutions,
+                             confirmed_hash=digest([verified,resolutions,s['sections']]),task_id=None)
+        self.service.scheduler.wake()
+        return self.summary(result)
 
     def validate_task(self,t,result):
         value=super().validate_task(t,result)
         inputs=t["inputs"]
+        if t['stage'] in grant_design.MODELS:grant_design.validate(t['stage'],inputs,value)
         if t["stage"]=="grant_map":
             keys={x["key"] for x in inputs["sections"]}
             if any(not set(obj["sections"])<=keys for obj in value["objectives"]):
                 raise ValueError("UNKNOWN_TEMPLATE_SECTION")
         if t["stage"]=="grant_section":
             allowed={r["id"]:r["role"] for r in inputs["sources"]}
+            aliases=self.tasks.aliases(inputs)
             if not all(value["paragraphs"]):raise ValueError("EMPTY_SECTION")
             for para in value["paragraphs"]:
+                for st in para:
+                    st['text']=remove_bound_labels(st['text'],st['refs'],aliases)
+                require_complete("".join(st["text"] for st in para))
                 for st in para:
                     if not set(st["refs"])<=allowed.keys():raise ValueError("UNKNOWN_SOURCE")
                     if any(allowed[r]=="example" for r in st["refs"]):
@@ -195,7 +228,8 @@ class Proposals(WritingFlow):
                     current=self.get(s["id"])
                     if current["revision"]!=s["revision"] or current.get("trace_id"):
                         return
-                    trace=traceflow.create(s["question"]+"\n"+s["idea"],s["depth"],s["id"]+"-sources")
+                    options={**s["options"],"context_id":s["context_id"]} if s.get('options') else None
+                    trace=traceflow.create(s["question"]+"\n"+s["idea"],s["depth"],s["id"]+"-sources",**({'options':options} if options else {}))
                     self.commit(s,trace_id=trace["id"],owns_trace=True)
                 return
             trace=traceflow.get(s["trace_id"])
@@ -206,6 +240,12 @@ class Proposals(WritingFlow):
         blob,materials=self.inputs(s)
         trace=traceflow.get(s["trace_id"])
         records=list(trace["evidence"].values())
+        enhanced=bool(s.get('options'))
+        if enhanced:
+            if s['phase']=='whole_audit':return grant_design.whole_step(self,s,trace)
+            if s['phase']=='final_check':return grant_design.final_check(self,s,trace)
+            all_sources=grant_design.materials(trace,materials)
+            if s['phase']=='map':return grant_design.design_step(self,s,trace,all_sources)
         refs=[{"id":r["id"],"role":"literature","text":r["source_exact_span"],"paper":r["paper_id"],"page":r["page"]} for r in records]
         ctx={"topic":s["question"],"idea":s["idea"],"sections":s["sections"]}
         if s["phase"]=="map":
@@ -216,15 +256,29 @@ class Proposals(WritingFlow):
             return
         pending=[f for f in s["sections"] if f["key"] not in s["drafts"] and not bibliography_field(f)]
         if not pending:
+            if enhanced:
+                self.commit(s,phase='whole_audit',whole_checks=[])
+                return
             cited={r for draft in s["drafts"].values() for paragraph in draft["paragraphs"] for sentence in paragraph for r in sentence["refs"]}
             traceflow.sources.verify([r for r in records if r["id"] in cited])
             self.commit(s,phase="complete",execution_status="completed")
             return
         sec=pending[0]
         query=sec["title"]+" "+s["idea"]
-        sources=self.choose_sources(query,refs,14)
-        for role,n in (("guide",8),("team",12),("example",2)):
-            sources.extend(self.choose_sources(query,[m for m in materials if m["role"]==role],n))
+        if enhanced:
+            sources=grant_design.source_step(self,s,all_sources,sec)
+            if sources is None:return
+            ctx.update(grant_design.context(s),requirements=s.get('guide_checks',[]),
+                       author_decisions=s.get('guide_resolutions',[]),
+                       source_gaps=s['source_plan'][sec['key']]['gaps'] if not sources else [],
+                       cross_section_feedback=[m for m in s.get('whole_feedback',[]) if m['section']==sec['key']],
+                       written=[{'section':key,'points':[p[0]['text'][:110] for p in v['paragraphs'] if p]}
+                                for key,v in s['drafts'].items()],
+                       instructions_for_section='每个 text 只写一个完整判断。换论点请另起一段，段末加句号。不得在正文中出现 E 序号或手写引文。计划和假设标明拟开展，缺团队材料或未提供的指标标记待补。若有指南约束严格遵守，只将本栏需要的缺失条件列为 missing。')
+        else:
+            sources=self.choose_sources(query,refs,14)
+            for role,n in (("guide",8),("team",12),("example",2)):
+                sources.extend(self.choose_sources(query,[m for m in materials if m["role"]==role],n))
         ctx.update(section=sec,matrix=s["matrix"],sources=sources,revision_note=s.get("change",""))
         if s["phase"]=="sections":
             if s.get("feedback"):ctx.update(feedback=s["feedback"],previous=s["candidate"])
@@ -248,21 +302,62 @@ class Proposals(WritingFlow):
         self.commit(s,drafts={**s["drafts"],sec["key"]:draft},audits={**s["audits"],sec["key"]:audit},
                     feedback=[],candidate=None,phase="sections")
 
+    def supplement(self,sid,revision,assets,sections,request_id):
+        """Add verified project materials to a new version without re-running literature discovery."""
+        from .revisions import archive,grant_history
+        from copy import deepcopy
+        with self.service.lock:
+            s=self.get(sid)
+            intent=digest([revision,assets,sections])
+            previous=s.get('supplement_requests',{}).get(request_id)
+            if previous:
+                if previous!=intent:raise ValueError('同一请求的材料或栏目已变化')
+                return self.summary(s)
+            if (revision!=s['revision'] or not s.get('options') or s['phase']!='complete'
+                    or s['execution_status'] not in ('draft','completed')):
+                raise ValueError('请在当前版本完成后补交材料')
+            targets=set(sections)
+            if not targets or targets-{x['key'] for x in s['body_fields']}:
+                raise ValueError('请选择需要更新的正文栏目')
+            ids=unique(assets)
+            if not ids or len(set(s['assets'])|set(ids))>30:raise ValueError('项目材料总数需在 1–30 份之间')
+            for key in ids:
+                record,_=self.material(s['workspace'],key)
+                if record['role'] not in ('team','data'):raise ValueError('补交只接收团队成果、实验数据或设备条件')
+            profile=deepcopy(s['profile_snapshot'])
+            profile['writing_prompts'].setdefault('grant_support',self.prompts['grant_support'])
+            profile['hash']=digest([profile['hash'],profile['writing_prompts']])
+            save=lambda name:{k:v for k,v in s.get(name,{}).items() if k not in targets}
+            state=self.save(sid,revision,revision=revision+1,version=s['version']+1,profile_snapshot=profile,
+                phase='sections',execution_status='queued',task_id=None,error=None,history=grant_history(s),versions=archive(self,s),
+                drafts=save('drafts'),audits=save('audits'),source_plan=save('source_plan'),assets=unique([*s['assets'],*ids]),
+                change='本次仅更新所选栏目。核对新提交材料后再陈述已有条件，其余未知事项仍列待补。',
+                recent_assets=ids,recent_sections=sorted(targets),whole_checks=[],support_checks=[],whole_retry=True,
+                feedback=[],whole_feedback=[],missing=[],language_audit=None,manual_check=True,selection_work=None,candidate=None,
+                supplement_requests={**s.get('supplement_requests',{}),request_id:intent})
+        self.service.scheduler.wake()
+        return self.summary(state)
+
     def revise(self,sid,revision,objective,changes):
         s=self.get(sid)
-        if revision!=s["revision"] or s["execution_status"]!="completed":raise ValueError("STALE_OR_UNFINISHED_PROPOSAL")
+        if revision!=s["revision"] or s["execution_status"] not in ("completed","draft"):raise ValueError("STALE_OR_UNFINISHED_PROPOSAL")
         objectives=list(s["matrix"]["objectives"])
         if not 0<=objective<len(objectives):raise ValueError("UNKNOWN_OBJECTIVE")
         before=objectives[objective]
-        after=Objective.model_validate(changes).model_dump()
+        after=(grant_design.Aim.model_validate({**before,**changes}).model_dump() if s.get('options') else Objective.model_validate(changes).model_dump())
+        if s.get('options'):
+            grant_design.verify_design({**s['matrix'],'objectives':[after]},s['body_fields'],self.service.evidence_trace.get(s['trace_id'])['evidence'])
         if not set(after["sections"])<={f["key"] for f in s["sections"]}:raise ValueError("UNKNOWN_SECTION")
         targets=set(before["sections"]+after["sections"])
         objectives[objective]=after
         history=s["history"]+[{"version":s["version"],"matrix":s["matrix"],"drafts":s["drafts"],"audits":s["audits"],
-                               "revision":s["revision"],"updated_at":s["updated_at"]}]
+                               "revision":s["revision"],"updated_at":s["updated_at"],"execution_status":s['execution_status'],
+                               **{k:s.get(k) for k in ('missing','whole_checks','language_audit','source_plan','assets','recent_assets','recent_sections','support_checks')}}]
         out=self.save(sid,revision,revision=revision+1,version=s["version"]+1,phase="sections",execution_status="queued",
                       history=history,matrix={**s["matrix"],"objectives":objectives},change=after["objective"],
                       drafts={k:v for k,v in s["drafts"].items() if k not in targets},
+                      source_plan={k:v for k,v in s.get('source_plan',{}).items() if k not in targets},
+                      whole_checks=[],support_checks=[],whole_retry=True,whole_feedback=[],language_audit=None,missing=[],manual_check=True,
                       audits={k:v for k,v in s["audits"].items() if k not in targets},feedback=[],task_id=None)
         self.service.scheduler.wake()
         return self.summary(out)
@@ -273,7 +368,7 @@ class Proposals(WritingFlow):
         if version is None or version==s["version"]:return s
         for previous in s.get("history",[]):
             if previous["version"]==version:
-                return {**s,**previous,"phase":"complete","execution_status":"completed","error":None,"task_id":None,
+                return {**s,**previous,"phase":"complete","execution_status":previous.get("execution_status","completed"),"error":None,"task_id":None,
                         "updated_at":previous.get("updated_at"),"revision":previous.get("revision")}
         raise KeyError(f"申报书版本 {version}")
 
@@ -291,9 +386,11 @@ class Proposals(WritingFlow):
         if not material:raise ValueError("无法定位这一版本所引用的项目材料。")
         return material
 
-    def export(self,sid,fmt,version=None):
+    def export(self,sid,fmt,version=None,allow_draft=False):
         s=self.version(sid,version)
-        if s["execution_status"]!="completed":raise ValueError("申请书仍在生成")
+        draft=s["execution_status"]=="draft" and s['phase']=='complete'
+        if draft and not allow_draft:raise ValueError('尚有材料待补，仅可导出带标记的草稿')
+        if not draft and s["execution_status"]!="completed":raise ValueError("申请书仍在生成")
         blob,materials=self.inputs(s)
         trace=self.service.evidence_trace.get(s["trace_id"])
         evidence=trace["evidence"]
@@ -309,7 +406,7 @@ class Proposals(WritingFlow):
                       (" DOI "+trace["papers"][pid]["doi"] if trace["papers"][pid].get("doi") else "") for pid in paper_ids]
         sections=[]
         ref_field=False
-        missing=list(s["matrix"]["gaps"])
+        missing=list(s.get('missing') or []) if s.get('options') else list(s["matrix"]["gaps"])
         for f in s["sections"]:
             if bibliography_field(f) or ("参考文献" in f["title"] and f["key"] not in s["drafts"]):
                 body="\n".join(bibliography)
@@ -320,9 +417,15 @@ class Proposals(WritingFlow):
                 for para in d["paragraphs"]:
                     lines=[]
                     for st in para:
-                        citations=unique(numbers[evidence[k]["paper_id"]] for k in st["refs"] if k in evidence)
+                        citations=sorted(unique(numbers[evidence[k]["paper_id"]] for k in st["refs"] if k in evidence))
                         cite="".join(f"[{n}]" for n in citations)
                         sentence=st["text"].strip()
+                        if any(wire_groups(sentence)):
+                            raise ValueError('正文仍有未核对的内部证据编号，请先修订该栏目：'+f['title'])
+                        if (s.get('options') and lines and sum(map(len,lines))>=145 and
+                                lines[-1].rstrip().endswith(('。','！','？','.','!','?'))):
+                            paragraphs.append(''.join(lines))
+                            lines=[]
                         if cite:
                             punctuation=re.search(r"[。！？.!?]+$",sentence)
                             pos=punctuation.start() if punctuation else len(sentence)
@@ -336,10 +439,17 @@ class Proposals(WritingFlow):
             sections.append([f["key"],body])
         if bibliography and not ref_field:
             sections[-1][1]+="\n参考文献\n"+"\n".join(bibliography)
+        if draft:
+            first=next(i for i,f in enumerate(s['sections']) if not bibliography_field(f))
+            sections[first][1]="【审阅草稿，尚有待补材料，不可直接提交】\n"+sections[first][1]
         if fmt=="docx":return fill_template(blob,sections)
         if fmt=="md":
             return ("\n\n".join(["# "+s["question"]]+["## "+f["title"]+"\n\n"+entry[1] for f,entry in zip(s["sections"],sections)])+"\n").encode()
         ledger={"version":s["version"],"topic":s["question"],"matrix":s["matrix"],"sections":s["drafts"],"audit":s["audits"],
                 "literature":[{**r,"url":source_url(r)} for r in verified],"materials":[m for m in materials if m["id"] in used],
                 "missing":unique(missing),"references":bibliography}
+        if s.get('options'):
+            ledger.update(status=s['execution_status'],grant_type=s['grant_type'],language=s.get('language_audit'),
+                          support_checks=s.get('support_checks',[]),
+                          guidelines=s.get('guide_checks'),global_audit=s.get('whole_checks'),linked=s.get('linked'))
         return json.dumps(ledger,ensure_ascii=False,indent=2).encode()

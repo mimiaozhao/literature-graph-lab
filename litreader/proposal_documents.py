@@ -82,10 +82,10 @@ def paragraph_catalog(blob):
             for i,p in enumerate(elements(word_xml(blob),"p")) if text_of(p).strip()]
 
 
-def basic_template(topic):
+def basic_template(topic,sections=None):
     from xml.sax.saxutils import escape
     content = "".join('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>'+escape(title)+'</w:t></w:r></w:p>'
-                      for title in SECTIONS)
+                      for title in sections or SECTIONS)
     body='<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>'+escape(topic)+'</w:t></w:r></w:p>'+content
     parts={
         "[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>',
@@ -191,7 +191,7 @@ def material_segments(name,blob):
 
 
 def asset_record(name,role,blob):
-    if role not in {"guide","template","team","example"} or not 0<len(blob)<=MAX_FILE:
+    if role not in {"guide","template","team","data","requirements","example"} or not 0<len(blob)<=MAX_FILE:
         raise ValueError("INVALID_PROPOSAL_MATERIAL")
     if role=="template" and not name.lower().endswith(".docx"):
         raise ValueError("版式模板须为 DOCX")

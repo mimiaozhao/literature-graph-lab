@@ -13,13 +13,56 @@ UNKNOWN={'id':'unknown','name':'平台待确认','url':None}
 LOGIN_VERSION='institution-login-v1'
 
 
+def valid_entity_id(value):
+    try:
+        parsed = urlparse(value)
+        return (parsed.scheme == 'https' and bool(parsed.hostname) and not parsed.username
+                and not parsed.password and not parsed.query and not parsed.fragment and not parsed.params
+                and parsed.path.endswith('/idp/shibboleth') and not any(c.isspace() for c in value)
+                and '\\' not in value and parsed.port != 0)
+    except ValueError:
+        return False
+
+
+def institution_profile(config):
+    institution = config.get('institution') or {}
+    fields = {'name': institution.get('name') or '',
+              'entity_id': institution.get('entity_id') or institution.get('entry_url') or ''}
+    return {**fields, 'revision': digest(fields)}
+
+
+def save_institution(lab, name, entity_id, expected_revision):
+    from uuid import uuid4
+    name, entity_id = name.strip(), entity_id.strip()
+    if entity_id and not valid_entity_id(entity_id):
+        raise ValueError('请填写学校提供的 HTTPS 机构标识，路径应以 /idp/shibboleth 结尾，或留空。')
+    path = lab.root / 'config.local.json'
+    with lab._lock:
+        # Persist only user-supplied fields. Environment overrides may contain credentials.
+        config = json.loads(path.read_text(encoding='utf-8-sig')) if path.exists() else {}
+        if institution_profile(config)['revision'] != expected_revision:
+            raise ValueError('机构设置已变更，请重新读取后再保存。')
+        institution = config.setdefault('institution', {})
+        institution.update(name=name, entity_id=entity_id)
+        if 'entry_url' in institution:
+            institution['entry_url'] = entity_id
+        temporary = path.with_suffix('.' + uuid4().hex + '.tmp')
+        try:
+            temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        lab.config['institution'] = institution
+        return institution_profile(config)
+
+
 def login_entry(platform,institution):
     spec=platform.get('login',{'kind':'unverified'});kind=spec['kind']
     if kind!='institution':return {'login_kind':kind,'login_url':None}
     params=dict(spec.get('parameters',{}))
     if spec.get('institution_parameter'):
-        entity=institution.get('entity_id') or institution.get('entry_url') or '';parsed=urlparse(entity)
-        if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or not parsed.path.endswith('/idp/shibboleth'):
+        entity=institution.get('entity_id') or institution.get('entry_url') or ''
+        if not valid_entity_id(entity):
             return {'login_kind':'institution_config_required','login_url':None}
         params[spec['institution_parameter']]=entity
     return {'login_kind':'institution','login_url':spec['url']+('?' + urlencode(params) if params else ''),'institution_name':institution.get('name','')}
@@ -71,7 +114,9 @@ def snapshot_hash(s):
 
 
 def prepare(flow,s):
-    openings=opening_rows(flow,s)
+    # Whole volumes use local or openly available files. Keep institution
+    # login available on demand, without opening journal login tabs for books.
+    openings=[] if s['strategy'].get('document_scope')=='book' else opening_rows(flow,s)
     flow.commit(s,access_snapshot=snapshot_hash(s),platform_openings=openings,access_selection=None,login_return_phase=None,
                 phase='opening_platforms' if openings else 'access_review',execution_status='queued' if openings else 'waiting_user')
 
@@ -185,11 +230,15 @@ def next_round(flow,sid,expected_revision,action,requirements,request_id):
 
 def start_round(flow,s,strategy,streams,requests=None):
     changed=strategy!=s['strategy'];candidates=deepcopy(s['candidates'])
+    if strategy.get('document_scope','all') != s['strategy'].get('document_scope','all'):
+        scope = strategy.get('document_scope','all')
+        candidates = {pid:p for pid,p in flow.enrich_catalog(candidates).items()
+                      if scope == 'all' or p.get('work_kind') == scope}
     if changed:
         for row in candidates.values():
             if row.get('classification'):
                 row.setdefault('screening_history',[]).append({'round':s['round'],'strategy_hash':digest(s['strategy']),**{k:row.get(k) for k in ('classification','reason','metadata_quotes','matched_conditions')}})
-                for key in ('classification','reason','metadata_quotes','matched_conditions'):row.pop(key,None)
+                for key in ('classification','reason','metadata_quotes','matched_conditions','screening_basis'):row.pop(key,None)
     history=s.get('round_history',[])+[{'round':s['round'],'strategy':s['strategy'],'streams':s['streams'],'access_selection':s.get('access_selection'),'used':s['used'],'stop_reason':s.get('stop_reason')}]
     return flow.commit(s,round_history=history,round_requests=requests if requests is not None else s.get('round_requests',[]),
         strategy=deepcopy(strategy),streams=streams,candidates=candidates,round=s['round']+1,confirmed_revision=s['revision'],

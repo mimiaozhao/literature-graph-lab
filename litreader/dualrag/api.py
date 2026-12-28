@@ -3,6 +3,7 @@ from fastapi import Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from .flow import Outline
 from .render import export
+from ..research_space import Options,pinned
 
 
 class Body(BaseModel):
@@ -10,6 +11,7 @@ class Body(BaseModel):
 
 
 class Start(Body):
+    options:Options|None=None
     question:str=Field(min_length=1,max_length=4000)
     minimum:int=Field(10,ge=1,le=200)
     min_chars:int=Field(1500,ge=30,le=100000)
@@ -26,11 +28,16 @@ class Confirm(Body):
     revision:int
     outline_hash:str
     outline:Outline
+    locks:list[int|None]|None=None
 
 
 class Control(Body):
     revision:int
     action:Literal["pause","resume","cancel"]
+
+
+class Reframe(Confirm):
+    index:int=Field(ge=0)
 
 
 class OutlineRevision(Body):
@@ -82,13 +89,16 @@ def mount(router,service):
 
     @router.post("/dual-reviews")
     def start(body:Start):
+        if body.options and body.options.set_id:
+            if body.evidence_trace_id or body.reading_ids:raise ValueError('证据集合与其他选文来源不可混用')
+            body.reading_ids=list(dict.fromkeys(i['reading_id'] for i in pinned(service,body.options.set_id)))
         if body.evidence_trace_id and body.reading_ids is not None:
             raise ValueError("请选择文献库选文或已完成的证据包，二者只能选一项。")
         if body.evidence_trace_id or body.reading_ids is not None:
             return flow.from_contract({"question":body.question,"min_papers":body.minimum,"target_min_chars":body.min_chars,
                 "target_max_chars":body.max_chars,"scope_in":body.scope_in or [body.question],"scope_out":body.scope_out,
                 "language":body.language},reading_ids=body.reading_ids,evidence_trace_id=body.evidence_trace_id,
-                request_id=body.request_id,defer_selected=True)
+                request_id=body.request_id,defer_selected=True,options=body.options)
         return flow.create(**body.model_dump(exclude={"evidence_trace_id","reading_ids"}))
 
     @router.post("/dual-reviews/from/{legacy_id}")
@@ -116,11 +126,22 @@ def mount(router,service):
                 "uncollected":refs[offset:offset+30],"total_uncollected":len(refs)}
 
     @router.post("/dual-reviews/{sid}/confirm")
-    def confirm(sid:str,body:Confirm):return flow.confirm(sid,body.revision,body.outline_hash,body.outline.model_dump())
+    def confirm(sid:str,body:Confirm):return flow.confirm(sid,body.revision,body.outline_hash,body.outline.model_dump(),body.locks)
+
+    @router.post("/dual-reviews/{sid}/allocations")
+    def allocations(sid:str,body:Confirm):
+        s=flow.get(sid)
+        if s['revision']!=body.revision or s.get('outline_hash')!=body.outline_hash:raise ValueError('目录版本已变化')
+        assigned,limits=flow.preview_allocations(s,body.outline.model_dump(),body.locks)
+        return {'allocations':limits,'assignments':assigned}
 
     @router.post("/dual-reviews/{sid}/save-outline")
     def save_outline(sid:str,body:Confirm):
-        return flow.save_outline(sid,body.revision,body.outline_hash,body.outline.model_dump())
+        return flow.save_outline(sid,body.revision,body.outline_hash,body.outline.model_dump(),body.locks)
+
+    @router.post("/dual-reviews/{sid}/reframe")
+    def reframe(sid:str,body:Reframe):
+        return flow.reframe(sid,body.revision,body.outline_hash,body.outline.model_dump(),body.index,body.locks)
 
     @router.post("/dual-reviews/{sid}/control")
     def control(sid:str,body:Control):return flow.control(sid,body.action,body.revision)

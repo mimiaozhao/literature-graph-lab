@@ -2,7 +2,7 @@
 from typing import Literal
 from fastapi import Query
 from pydantic import Field
-from .expansion_models import StrictModel, Strategy
+from .expansion_models import DocumentScope, StrictModel, Strategy
 
 
 class Create(StrictModel):
@@ -11,6 +11,7 @@ class Create(StrictModel):
     request_id: str | None = Field(None, min_length=1, max_length=200)
     strategy: Strategy | None = None
     access_review: bool = True
+    document_scope: DocumentScope = "all"
 
 
 class Edit(StrictModel):
@@ -67,8 +68,9 @@ def mount(router, service):
         return {"sessions": [service.expansion.public(s, detail=False) for s in service.expansion.list()]}
 
     @router.get("/expansions/{sid}")
-    def detail(sid: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
-        return service.expansion.public(service.expansion.get(sid), offset=offset, limit=limit)
+    def detail(sid: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
+               kind: Literal["all","article","book","chapter","thesis","other"] = "all"):
+        return service.expansion.public(service.expansion.get(sid), offset=offset, limit=limit, kind=kind)
 
     @router.put("/expansions/{sid}/strategy")
     def edit(sid: str, body: Edit):
@@ -81,6 +83,10 @@ def mount(router, service):
     @router.post("/expansions/{sid}/retry-downloads")
     def retry_downloads(sid: str, body: RetryDownloads):
         return service.expansion.retry_downloads(sid, **body.model_dump())
+
+    @router.post("/expansions/{sid}/catalog-downloads")
+    def catalog_downloads(sid: str, body: RetryDownloads):
+        return service.expansion.retry_downloads(sid, **body.model_dump(), catalog=True)
 
     @router.post("/expansions/{sid}/control/{action}")
     def control(sid: str, action: Literal["pause", "resume", "cancel", "continue", "remove_request_limit", "remove_candidate_limit"], body: Revision):

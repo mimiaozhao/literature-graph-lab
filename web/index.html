@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>文献脉络 · Literature Atlas</title><link rel="stylesheet" href="/style.css?v=20261212-graph2"><script defer src="/vendor/cytoscape.min.js"></script><script defer src="/app.js?v=20261212-graph2"></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>文献脉络 · Literature Atlas</title><link rel="stylesheet" href="/style.css?v=20261212-graph2"><script defer src="/vendor/cytoscape.min.js"></script><script defer src="/app.js?v=0.4.1"></script></head>
 <body>
 <header class="app-header"><a class="brand" href="/" aria-label="文献脉络首页"><span class="brand-mark" aria-hidden="true">✳</span><span><strong>文献脉络</strong><small>LITERATURE ATLAS</small></span></a><nav class="app-nav" aria-label="工作区"><a href="/" aria-current="page">文献图</a><a href="/library">文献库</a></nav><div class="header-description">从一篇论文，走向一个领域的来路。</div><span id="health-badge" class="status-pill"><i></i>连接中</span></header>
 <div id="notice" class="notice" role="status" hidden></div>
@@ -14,10 +14,20 @@
 </nav>
 <main class="workspace">
 <aside class="left-panel">
-<section class="panel-section"><div class="section-eyebrow">01 / 从这里开始</div><h1>展开你的研究地图</h1><p class="muted intro">输入论文 DOI、标题，或导入 PDF。引用关系会保留各自的来源。</p><form id="seed-form"><label for="identifier">种子文献</label><textarea id="identifier" rows="3" required placeholder="10.1038/…&#10;或输入完整论文标题"></textarea><button id="resolve-button" class="button primary full" type="submit">识别并建立文献图 ↗</button></form><div class="upload-row"><span>或者</span><label class="file-upload" for="pdf-input">导入 PDF ＋</label><input id="pdf-input" type="file" accept=".pdf,application/pdf" hidden></div><div id="resolve-status" class="help" aria-live="polite"></div><div id="resolve-candidates" class="candidate-list" hidden></div></section>
+<section class="panel-section"><div class="section-eyebrow">01 / 从这里开始</div><h1>展开你的研究地图</h1><p class="muted intro">输入论文 DOI、完整题名或 EPrints 机构库链接，也可导入 PDF。引用关系会保留各自的来源。</p><form id="seed-form"><label for="identifier">种子文献</label><textarea id="identifier" rows="3" required placeholder="10.1038/…&#10;或粘贴机构库论文页面链接"></textarea><button id="resolve-button" class="button primary full" type="submit">识别并建立文献图 ↗</button></form><div class="upload-row"><span>或者</span><label class="file-upload" for="pdf-input">导入 PDF ＋</label><input id="pdf-input" type="file" accept=".pdf,application/pdf" hidden></div><div id="resolve-status" class="help" aria-live="polite"></div><div id="resolve-candidates" class="candidate-list" hidden></div></section>
 <section class="panel-section graph-library"><div class="section-heading"><h2>我的文献图</h2><button id="refresh-graphs" class="text-button" type="button">刷新</button></div><input id="graph-search" type="search" placeholder="筛选文献图名称或主题" aria-label="搜索我的文献图"><div id="graph-list" class="graph-list"><p class="help">正在读取…</p></div></section>
 <section class="panel-section settings-section"><div class="section-heading"><h2>探索设置</h2><span class="tag">可续查</span></div><label for="topic">研究主题</label><input id="topic" placeholder="如：可复用吸能超材料"><label for="exclude">排除主题</label><input id="exclude" placeholder="逗号分隔，可留空"><div class="two-columns"><div><label for="backward-depth">向前溯源层数</label><input id="backward-depth" type="number" min="0" max="10" value="3"></div><div><label for="forward-depth">后续引用层数</label><input id="forward-depth" type="number" min="0" max="10" value="1"></div></div><details class="budget-details"><summary>检索预算 <span>控制每次扩展规模</span></summary><div class="two-columns"><div><label for="max-nodes">最多节点</label><input id="max-nodes" type="number" min="1" max="5000" value="300"></div><div><label for="max-requests">请求上限</label><input id="max-requests" type="number" min="1" max="2000" value="200"></div><div><label for="max-seconds">时间上限 / 秒</label><input id="max-seconds" type="number" min="10" max="3600" value="300"></div><div><label for="download-limit">自动下载上限</label><input id="download-limit" type="number" min="0" max="10" value="10"></div></div></details><button id="expand-button" class="button primary full" disabled>扩展 / 继续检索</button><button id="save-settings" class="text-button full" disabled>保存主题与排除词</button></section>
-<section class="panel-section browser-section" aria-labelledby="browser-heading"><div class="section-heading"><h2 id="browser-heading">校园浏览器</h2><span id="browser-status" class="tag" role="status">正在检查</span></div><p id="browser-message" class="help" aria-live="polite">正在读取连接状态…</p><div class="browser-actions"><button id="browser-connect" class="button secondary" type="button">连接浏览器</button><button id="browser-disconnect" class="text-button" type="button" disabled>断开</button><button id="browser-refresh" class="text-button" type="button">刷新状态</button></div><p class="help browser-note">同一连接可连续下载多篇。连接失效或登录过期时，再按提示处理。</p></section>
+<section class="panel-section browser-section" aria-labelledby="browser-heading">
+  <div class="section-heading"><h2 id="browser-heading">校园浏览器</h2><span id="browser-status" class="tag" role="status">正在检查</span></div>
+  <select id="browser-choice" aria-label="选择校园浏览器" hidden></select>
+  <p id="browser-message" class="help" aria-live="polite">正在读取连接状态…</p>
+  <div class="browser-actions">
+    <button id="browser-connect" class="button secondary" type="button" disabled>连接浏览器</button>
+    <button id="browser-disconnect" class="text-button" type="button" disabled>断开</button>
+    <button id="browser-refresh" class="text-button" type="button">刷新状态</button>
+  </div>
+  <p class="help browser-note">和文献扩充共用同一连接。切换浏览器前请先断开。</p>
+</section>
 <div class="sidebar-footer"><span class="live-dot"></span>本地工作区 · 可追溯数据</div>
 </aside>
 <section class="center-panel" aria-label="文献关系图">

@@ -31,9 +31,21 @@ class WritingTasks(ResearchTasks):
 
     def bundle(self, tid):
         t = self.task(tid)
+        if t['stage'].startswith('language_'):
+            from . import manuscript
+            payload=deepcopy(t['inputs'])
+            schema=manuscript.schema(t['stage'],payload)
+            payload.pop('schema',None)
+            return {'task_id':tid,'stage':t['stage'],'revision':t['revision'],'input_hash':t['input_hash'],
+                    'inputs':payload,'output_schema':schema,'source_policy':'local_only',
+                    'instructions':t['profile_snapshot']['writing_prompts'][t['stage']],
+                    'profile_snapshot':{'hash':t['profile_snapshot']['hash'],'profile':{'defaults':t['profile_snapshot']['profile']['defaults']}}}
         schema = self.flow.models[t["stage"]].model_json_schema()
         inputs = self.translate(t["inputs"],self.aliases(t["inputs"]))
         instruction = t["profile_snapshot"]["writing_prompts"][t["stage"]]
+        if t['stage'] in {'grant_design','grant_section','grant_select','grant_guide','grant_overall','grant_support'}:
+            from .grant_design import constrain
+            instruction += constrain(t['stage'],inputs,schema)
         if isinstance(inputs.get("needs"),list):
             inputs["needs"] = [{**need,"need":i} for i,need in enumerate(inputs["needs"],1)]
             for definition in schema.get("$defs",{}).values():
@@ -82,7 +94,7 @@ class WritingTasks(ResearchTasks):
             schema["properties"]["findings"]["items"]={"anyOf":variants}
             instruction+=" 逐项选择 permitted_evidence 中本项允许的编号。missing 项必须填空 evidence。"
         return {"task_id":tid, "stage":t["stage"], "revision":t["revision"], "input_hash":t["input_hash"],
-                "inputs":inputs, "output_schema":schema,
+                "inputs":inputs, "output_schema":schema, "source_policy":"local_only",
                 "profile_snapshot":{"hash":t["profile_snapshot"]["hash"],"profile":{"defaults":t["profile_snapshot"]["profile"]["defaults"]}},
                 "instructions":instruction}
 
@@ -112,7 +124,14 @@ class WritingFlow:
             value = {"id":sid,"revision":1,"request_hash":fingerprint,"profile_snapshot":profile,
                      "created_at":now(),"updated_at":now(),"execution_status":"queued","error":None,
                      "task_id":None,**initial()}
+            if value.get('workflow_version',1)>=2:
+                from .manuscript import instructions
+                instructions(profile,self,value)
             with self.store.tx() as db:
+                db.execute('BEGIN IMMEDIATE')
+                if value.get('workflow_version',1)>=2 and not db.execute('SELECT 1 FROM records WHERE kind=? AND id=?',(self.kind,sid)).fetchone():
+                    from .research_space import bind_context
+                    bind_context(db,value,self.kind)
                 db.execute("INSERT OR IGNORE INTO records(kind,id,data) VALUES(?,?,?)",(self.kind,sid,dumps(value)))
                 stored=json.loads(db.execute("SELECT data FROM records WHERE kind=? AND id=?",(self.kind,sid)).fetchone()[0])
                 if stored["request_hash"]!=fingerprint:raise ValueError("IDEMPOTENCY_CONFLICT")
@@ -137,7 +156,14 @@ class WritingFlow:
 
     def commit(self,s,**changes):
         changes.setdefault("task_id",None)
-        return self.save(s["id"],s["revision"],**changes)
+        result=self.save(s["id"],s["revision"],**changes)
+        if changes.get("phase") in {"outline_review","delivered","insufficient","complete"} and result.get('options'):
+            from .source_suggestions import on_transition
+            try:on_transition(self,result)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("External metadata discovery unavailable for %s",s['id'])
+        return result
 
     def history(self):
         return self.store.project(self.kind,("id","question","depth","phase","execution_status","revision","updated_at","error"))
@@ -176,6 +202,9 @@ class WritingFlow:
                 and s["execution_status"] in {"queued","running"} and s.get("task_id") == t["id"])
 
     def validate_task(self,t,result):
+        if t["stage"].startswith("language_"):
+            from .manuscript import validate
+            return validate(t,result)
         keys={v:k for k,v in self.tasks.aliases(t["inputs"]).items()}
         return self.models[t["stage"]].model_validate(self.tasks.translate(result,keys)).model_dump()
 
@@ -191,12 +220,22 @@ class WritingFlow:
 
     def step(self,s):
         try:
+            if s['execution_status'] not in {'queued','running'}:return
+            if s['phase'] in {'edit_audit','reaudit','reaudit_done'}:
+                from .revisions import advance
+                return advance(self,s)
+            if s['phase']=='language':
+                from .manuscript import advance
+                return advance(self,s)
             self.advance(s)
         except Exception as error:
             with self.service.lock:
                 current = self.get(s["id"])
                 if current["revision"] == s["revision"] and current["execution_status"] in {"running","queued"}:
-                    self.save(s["id"],s["revision"],execution_status="failed",error=str(error))
+                    self.save(s["id"],s["revision"],execution_status="failed",error=str(error),
+                              failure={'stage':s['phase'],'at':now(),'task_id':current.get('task_id'),
+                                       'batch':s.get('batch_index',s.get('batch_cursor')),'chapter':s.get('chapter'),
+                                       'code':getattr(error,'code',type(error).__name__)})
 
     def summary(self,s):
         return {key:s.get(key) for key in ("id","question","depth","phase","revision","execution_status","error","updated_at")}

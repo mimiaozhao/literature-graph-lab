@@ -104,6 +104,34 @@
     }
   },
   {
+    "id": "taylor_francis_books",
+    "name": "Taylor & Francis 电子书",
+    "url": "https://www.taylorfrancis.com/",
+    "hosts": [
+      "taylorfrancis.com"
+    ],
+    "doi_prefixes": [
+      "10.1201/",
+      "10.4324/"
+    ],
+    "login": {
+      "kind": "unverified"
+    }
+  },
+  {
+    "id": "white_rose",
+    "name": "White Rose 机构库",
+    "url": "https://etheses.whiterose.ac.uk/",
+    "hosts": [
+      "etheses.whiterose.ac.uk",
+      "eprints.whiterose.ac.uk"
+    ],
+    "doi_prefixes": [],
+    "login": {
+      "kind": "repository"
+    }
+  },
+  {
     "id": "sage",
     "name": "SAGE Journals",
     "url": "https://journals.sagepub.com/",

@@ -1,5 +1,10 @@
 .expansion-grid{display:grid;grid-template-columns:minmax(250px,310px) minmax(0,1fr);gap:24px;align-items:start}
 .expansion-grid aside,.expansion-main{display:grid;gap:20px;min-width:0}
+#expansion-kind-filter{width:auto;max-width:100%;margin:8px 0}
+#expansion-strategy {overflow-wrap:anywhere}
+#expansion-strategy>.inline-actions{margin-top:16px}
+@media(max-width:850px){.expansion-grid:has(.expansion-strategy.confirming) .expansion-main{order:-1}}
+.expansion-paper .help{overflow-wrap:anywhere}
 .expansion-grid textarea,.expansion-grid input:not([type=checkbox]),.expansion-grid select{width:100%;max-width:100%;box-sizing:border-box}
 .expansion-grid label{display:block;margin:12px 0 6px}.expansion-grid textarea{resize:vertical;line-height:1.6}
 .expansion-access table{min-width:700px}.expansion-access th,.expansion-access td{padding:10px}.expansion-access small{display:block}.expansion-access .inline-actions{margin-top:16px;gap:10px;flex-wrap:wrap}.expansion-round-choice{border-top:1px solid var(--line,#ddd);padding-top:14px;margin-top:20px}.expansion-round-choice textarea{width:100%;box-sizing:border-box}
@@ -53,4 +58,28 @@
   .expansion-grid .expansion-controls{order:-2}
   .expansion-grid .expansion-browser{order:3}
   .expansion-grid:has(.expansion-controls:not([hidden])) #expansion-form{order:2}
+}
+#view-expansion .page-heading {flex-wrap:wrap;gap:12px}
+#view-expansion .page-heading > div {flex:1 1 290px}
+#view-expansion .page-heading .button {font-size:13px}
+.expansion-guide {order:-3;overflow-wrap:anywhere}
+.expansion-guide ol {padding-left:22px;max-width:72ch;margin:18px 0 20px}
+.expansion-guide li {padding-left:6px;margin-block:16px;line-height:1.6}
+.expansion-guide li::marker {color:var(--accent);font-weight:600}
+.expansion-guide li p {margin:4px 0 0}
+.expansion-guide .text-button {color:var(--accent);padding-inline:0;margin-right:12px}
+.expansion-browser-choice select {display:block;margin:6px 0 0;width:100%;min-width:0}
+.expansion-browser .inline-actions {display:flex}
+.expansion-browser .button,.browser-start-prompt .button {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.browser-start-prompt {overflow-wrap:anywhere}
+@media(max-width:950px) {
+  .expansion-grid:has(.expansion-guide:not([hidden])) .expansion-main {order:-1}
+  .expansion-grid:has(.expansion-guide:not([hidden])) .expansion-controls {order:0}
+}
+@media(max-width:540px) {
+  .browser-start-prompt {padding:16px}
+  .browser-start-prompt .inline-actions button {flex:1 1 100%}
+  #view-expansion .page-heading > div {flex-basis:100%}
+  #view-expansion .page-heading > button.button {flex:1 1 auto;margin-left:0}
+  #expansion-history {width:100%}
 }

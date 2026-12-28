@@ -15,6 +15,7 @@ from xml.sax.saxutils import escape,quoteattr
 from ..evidence_sources import source_url,file_version
 from ..proposal_documents import basic_template,W
 from .vendor.tasks.common.helpers import classify_paper
+from . import publication
 
 BASE="http://127.0.0.1:8766"
 REL="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -30,11 +31,13 @@ def author(meta,language="zh"):
 
 
 def assemble(s,chapters,pool,base=BASE,levels=None):
+    numbered=publication.validate(s,chapters)
     language=s.get("language","zh")
     english=language=="en"
     headings={"references":"References" if english else "参考文献",
               "gaps":"Evidence limitations: " if english else "证据边界："}
     all_records={eid:e for p in pool.values() for eid,e in p["records"].items()}
+    publication.verify_quantities(s,chapters,all_records)
     meta={pid:p["meta"] for pid,p in pool.items()}
     owners={eid:pid for pid,p in pool.items() for eid in p["records"]}
     refs={};records={};sections=[];md=["# "+s["question"],""]
@@ -43,7 +46,7 @@ def assemble(s,chapters,pool,base=BASE,levels=None):
         md.extend(["## "+c["title"],""])
         for para in c["paragraphs"]:
             links=[];seen={}
-            for eid in para["refs"]:
+            for eid in publication.bound_refs(para,numbered):
                 r=all_records[eid];pid=owners[eid];records[eid]=r
                 url=base+source_url(r)
                 paper=meta[pid]
@@ -56,6 +59,7 @@ def assemble(s,chapters,pool,base=BASE,levels=None):
                 seen[pid,url]["refs"].append(eid)
             ordered=list(dict.fromkeys(l["paper"] for l in links))
             links.sort(key=lambda l:(ordered.index(l["paper"]),l["page"]))
+            if numbered:publication.index(links,refs)
             last=None
             for l in links:
                 pid=l["paper"]
@@ -66,10 +70,10 @@ def assemble(s,chapters,pool,base=BASE,levels=None):
                     l["separator"]="" if last is None else ("、" if pid==last else "；")
                     l["label"]=(f"{refs[pid]['author']}（{refs[pid]['year']}），" if last!=pid else "")+f"第 {l['page']} 页"
                 last=pid
-            pars.append({"text":para["text"],"links":links})
+            pars.append({"text":para["text"],"links":links,**({"statements":para["statements"]} if para.get("statements") else {})})
             md.extend([para["text"]+" "+"".join(l["separator"]+"["+l["label"].replace("]","］")+"]("+l["url"]+")" for l in links),""])
         sections.append({"title":c["title"],"paragraphs":pars,"gaps":c["gaps"]})
-        if c["gaps"]:md.extend([headings["gaps"]+(" " if english else "；").join(c["gaps"]),""])
+        if c["gaps"] and not numbered:md.extend([headings["gaps"]+(" " if english else "；").join(c["gaps"]),""])
     for pid,ref in refs.items():
         p=pool[pid]
         role=classify_paper({"title":meta[pid].get("title",""),"abstract":meta[pid].get("abstract") or "",
@@ -80,11 +84,14 @@ def assemble(s,chapters,pool,base=BASE,levels=None):
         if english:
             ref["category"]={"理论研究":"Theory","实验研究":"Experiments","应用与交叉研究":"Applications and interdisciplinary research",
                              "相邻主题":"Related topics"}[ref["category"]]
-    refs=dict(sorted(refs.items(),key=lambda item:(item[1]["category"],str(item[1]["year"]),item[1]["title"])))
+    if numbered:
+        for number,r in enumerate(refs.values(),1):r['number']=number
+    else:
+        refs=dict(sorted(refs.items(),key=lambda item:(item[1]["category"],str(item[1]["year"]),item[1]["title"])))
     md.extend(["## "+headings["references"],""])
     for ref in refs.values():
         md.append("- ["+bib(ref,language).replace("]","］")+"]("+ref["url"]+")")
-    return {"sections":sections,"references":refs,"markdown":"\n".join(md),"language":language,"headings":headings},records
+    return {"sections":sections,"references":refs,"markdown":"\n".join(md),"language":language,"headings":headings,"numbered":numbered},records
 
 
 def bib(r,language="zh"):
@@ -98,7 +105,7 @@ def choose_figures(flow,s,chapters,records,pool):
     candidates={}
     for idx,c in enumerate(chapters):
         for p in c["paragraphs"]:
-            for eid in p["refs"]:
+            for eid in publication.bound_refs(p,bool(s.get('claim_report'))):
                 r=records[eid]
                 for num in re.findall(r"(?:\bfig(?:ure)?\.?\s*|图\s*)(\d+)",r["source_exact_span"],re.I):
                     candidates.setdefault(r["paper_id"],[]).append((idx,r,num))
@@ -138,6 +145,9 @@ def image_bytes(f):
 
 
 def word(title,article,figures,base):
+    if article.get('numbered'):
+        from .publication_word import render
+        return render(title,article,figures,base)
     body=[];rels=[];images={}
     def run(t):
         return '<w:r><w:t xml:space="preserve">'+escape(t)+'</w:t></w:r>'
@@ -206,8 +216,8 @@ def export_files(flow,s,allow_draft):
     with TemporaryDirectory(dir=directory) as tmp:
         staged=Path(tmp)/"files"
         staged.mkdir()
-        for fmt in formats:
-            (staged/("review."+fmt)).write_bytes(export(flow,s,fmt,base,allow_draft=allow_draft))
+        for fmt,blob in export_formats(flow,s,formats,base,allow_draft=allow_draft).items():
+            (staged/("review."+fmt)).write_bytes(blob)
         try:
             staged.rename(destination)
         except FileExistsError:
@@ -218,38 +228,86 @@ def export_files(flow,s,allow_draft):
 
 
 def export(flow,s,fmt,base,*,allow_draft=True):
+    return export_formats(flow,s,(fmt,),base,allow_draft=allow_draft)[fmt]
+
+
+def export_formats(flow,s,formats,base,*,allow_draft=True):
+    """A single revision and source verification per request, never cached across requests."""
+    from ..writing_guard import blockers
+    formats=tuple(dict.fromkeys(formats))
+    if not formats or any(fmt not in ('docx','html','md','json') for fmt in formats):raise ValueError('不支持的导出格式')
     require_exportable(s,allow_draft)
     pool=flow.data(s["pool"])
-    article,records=assemble(s,[flow.data(k) for k in s["drafts"]],pool,base,flow.data(s["analysis"])["levels"])
+    chapters=[flow.data(k) for k in s["drafts"]]
+    problems=blockers(chapters)
+    report=s.get('language_audit') or {}
+    if report.get('style') and report.get('drafts_digest'):
+        from ..manuscript import report_state
+        review_status=report_state(flow,s)
+        if not review_status['complete']:
+            if not allow_draft:raise ValueError('当前文字与逐段审查版本不同，请先重新审查当前稿')
+            s={**s,'execution_status':'draft','warnings':[*s.get('warnings',[]),'当前文字尚未完成逐段文风审查'],
+               'language_audit':None}
+        s={**s,'review_status':review_status}
+    if problems:
+        if not allow_draft:raise ValueError("正文有残句、内部编号或不完整标点，须核对后才能正式导出")
+        s={**s,"execution_status":"draft","warnings":[*s.get("warnings",[]),f"{len(problems)} 处正文完整性问题待核对"]}
+    article,records=assemble(s,chapters,pool,base,flow.data(s["analysis"])["levels"])
     flow.service.evidence_trace.sources.verify(list(records.values()))
     figures=s.get("figures",[])
     english=article["language"]=="en"
     note=(("Review draft · " if english else "审阅草稿 · ")+"；".join(s["warnings"])) if s["execution_status"]=="draft" else ""
     article["status_note"]=note
+    return {fmt:render_format(flow,s,fmt,base,article,records,figures,problems) for fmt in formats}
+
+
+def render_format(flow,s,fmt,base,article,records,figures,problems):
+    english=article["language"]=="en"
+    note=article["status_note"]
     if fmt=="docx":return word(s["question"],article,figures,base)
     if fmt=="json":return json.dumps({"engine":"DualRAG 1.11.7","question":s["question"],"chapters":article["sections"],
             "counts":s["counts"],"evidence":records,"warnings":s["warnings"],"diagnostics":flow.data(s["diagnostics"]),
+            "language_audit":s.get("language_audit"),"review_status":s.get("review_status"),
+            "integrity":problems,"chapter_plans":s.get("chapter_plans",{}),
+            "claim_report":s.get('claim_report'),
+            "coverage":s.get("coverage"),"allocations":s.get("allocations"),"assignments":s.get("assignments"),
             "references":article["references"],"discovery":flow.data(s["analysis"])},ensure_ascii=False,indent=2).encode()
     def link(label,url):return '<a href="'+html.escape(url,quote=True)+'">'+html.escape(label)+'</a>'
-    h=['<!doctype html><meta charset="utf-8"><style>body{max-width:50em;margin:3em auto;line-height:1.8;padding:0 1em}img{max-width:100%}</style><h1>'+html.escape(s["question"])+'</h1>']
+    h=['<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+html.escape(s['question'])+'</title><style>body{max-width:48em;margin:3em auto;line-height:1.85;padding:0 1em;color:#1f303a;overflow-wrap:anywhere;font-family:Georgia,"Songti SC",SimSun,serif}h1,h2{font-family:system-ui,sans-serif;line-height:1.44;color:#133b4c}h2{margin-top:1.8em;font-size:1.25rem}a{color:#166579;text-underline-offset:3px;text-decoration:none}a:hover{text-decoration:underline}sup{font-size:.76em;line-height:0}figure,figcaption{text-align:center;margin:1.3em 0;font-size:.9em;break-inside:avoid}img{max-width:100%;max-height:30em}.ref{font-size:.92em;line-height:1.5}small{color:#445862}</style><h1>'+html.escape(s["question"])+'</h1>']
     md=["# "+s["question"],""]
     if note:
         h.append("<p>"+html.escape(note)+"</p>");md.extend([note,""])
+    fig_number=0
     for idx,sec in enumerate(article["sections"]):
         h.append("<h2>"+html.escape(sec["title"])+"</h2>");md+=["## "+sec["title"],""]
         for p in sec["paragraphs"]:
+            if article['numbered']:
+                flag=' [unverified]' if english else '〔待核〕'
+                h.append('<p>'+publication.sentence_text(p,article['references'],html.escape,link,flag,'<sup>[',']</sup>')+'</p>')
+                md.extend([publication.sentence_text(p,article['references'],str,
+                       lambda n,u:'['+n+']('+u+')',flag,r'\[',r'\]'),''])
+                continue
             h.append("<p>"+html.escape(p["text"])+" "+"".join(l["separator"]+link(l["label"],l["url"]) for l in p["links"])+"</p>")
             md += [p["text"]+" "+"".join(l["separator"]+"["+l["label"].replace("]","］")+"]("+l["url"]+")" for l in p["links"]),""]
-        if sec["gaps"]:
+        if sec["gaps"] and not article['numbered']:
             note=article["headings"]["gaps"]+(" " if english else "；").join(sec["gaps"]);h.append("<p>"+html.escape(note)+"</p>");md += [note,""]
         for f in (v for v in figures if v["chapter"]==idx):
             img="data:image/png;base64,"+base64.b64encode(image_bytes(f)).decode()
-            h.append('<figure><img alt="" src="'+img+'"><figcaption>'+html.escape(f["caption"])+" "+link(f["paper"],base+f["url"])+'</figcaption></figure>')
-            md+=["!["+f["label"]+"]("+img+")",f["caption"]+" ["+f["paper"]+"]("+base+f["url"]+")",""]
+            fig_number+=1
+            label,source=publication.caption(f,article,base,fig_number)
+            h.append('<figure><img alt="'+html.escape(label,quote=True)+'" src="'+img+'"><figcaption>'+html.escape(label)+" "+link(source,base+f["url"])+'</figcaption></figure>')
+            md+=["!["+label+"]("+img+")",label+" ["+source.replace(']',r'\]')+"]("+base+f["url"]+")",""]
     heading=article["headings"]["references"]
     h.append("<h2>"+heading+"</h2>");md+=["## "+heading,""]
     category=None
     for r in article["references"].values():
+        if article['numbered']:
+            label=f"[{r['number']}] "+publication.citation_title(r)
+            prefix=' Pages ' if english else '　原文页 '
+            h.append('<p class="ref">'+html.escape(label)+'<small>'+prefix+
+                     ', '.join(link(str(page['page']),page['url']) for page in r['pages'])+'</small></p>')
+            md.extend([label+prefix+', '.join(f"[{page['page']}]({page['url']})" for page in r['pages']),''])
+            continue
         if category!=r["category"]:
             category=r["category"];md+=["","### "+category,""];h.append("<h3>"+html.escape(category)+"</h3>")
         label=bib(r,article["language"])

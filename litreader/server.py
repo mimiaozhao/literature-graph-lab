@@ -11,7 +11,9 @@ from litgraph.config import load_config
 
 
 def _json(url,timeout=1):
-    with urllib.request.urlopen(url,timeout=timeout) as response:return json.load(response)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(url, timeout=timeout) as response:
+        return json.load(response)
 
 
 def same_server(root,port):
@@ -39,10 +41,13 @@ def select_port(root,port=None):
     remembered=saved.get('port')
     if type(remembered) is int and 1<=remembered<=65535 and same_server(root,remembered):
         requested=saved.get('requested_port',remembered)
-        if (explicit and preferred!=remembered) or (not explicit and preferred not in {requested,remembered}):
+        if explicit and preferred!=remembered:
             raise RuntimeError(f'本项目已在 http://127.0.0.1:{remembered} 运行；更改端口前请先停止本项目服务。')
-        return remembered,True,preferred
-    candidates=[preferred] if explicit else list(dict.fromkeys([preferred,*range(8766,8800)]))
+        return remembered,True,requested
+    # Preserve the launch address of earlier Windows library installations.
+    if not explicit and preferred == 8765 and remembered == saved.get('requested_port') == 8766:
+        preferred = remembered
+    candidates=[preferred] if explicit else list(dict.fromkeys([preferred,*range(8765,8800)]))
     for candidate in candidates:
         if same_server(root,candidate):return candidate,True,preferred
         if available(candidate):return candidate,False,preferred
@@ -52,7 +57,9 @@ def select_port(root,port=None):
 def _check_features(base):
     try:
         schema=_json(base+'/openapi.json',timeout=15)
-        if '/api/v1/reader/zotero/read' not in schema.get('paths',{}):raise ValueError('Missing Zotero selection endpoint')
+        required = {'/api/v1/reader/zotero/read', '/api/v1/imports/zotero/status', '/api/v1/browser/options'}
+        if not required.issubset(schema.get('paths', {})):
+            raise ValueError('Missing first-use endpoints')
         _json(base+'/api/v1/reader/config',timeout=15)
         _json(base+'/api/v1/reader/evidence-traces',timeout=15)
         _json(base+'/api/v1/reader/proposals',timeout=15)

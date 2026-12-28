@@ -62,9 +62,18 @@ def _segment_rectangle(block: dict, start: int, end: int) -> fitz.Rect:
             for char in span.get("chars", []):
                 next_cursor = cursor + len(char["c"])
                 if cursor < end and next_cursor > start:
-                    boxes.append(fitz.Rect(char["bbox"]))
+                    boxes.append(char["bbox"])
                 cursor = next_cursor
         cursor += 1  # _block_text's unmodified line separator.
+    # For ordinary native, non-empty glyphs the bounding box is the union of
+    # their coordinate extrema. Use one native union for MuPDF's float rounding.
+    # Preserve the original semantics for degenerate or nonstandard glyphs.
+    if len(boxes)>1 and all(isinstance(b,(tuple,list)) and len(b)==4 and
+            -30000<b[0]<b[2]-.01<30000 and -30000<b[1]<b[3]-.01<30000 for b in boxes):
+        x0,y0,x1,y1=zip(*boxes)
+        rectangle=fitz.Rect(min(x0),min(y0),max(x1),max(y1))
+        return rectangle|rectangle
+    boxes=[fitz.Rect(b) for b in boxes]
     rectangle = fitz.Rect(boxes[0] if boxes else block["bbox"])
     for box in boxes[1:]:
         rectangle |= box

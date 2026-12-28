@@ -1,4 +1,6 @@
 import {readerAPI} from './api.js';
+import {collect,compare as comparePDFs,basket} from './reading_tools.js?v=20261218';
+import {go} from './research_tools.js?v=20261218';
 import {el,action,notice,remember,recalled} from './ui.js';
 import {batchDisplayName} from './library_labels.js?v=20261024-batch-labels';
 import {ClassificationEditor,TagManager} from './library_tag_editor.js?v=20261028-organize4';
@@ -18,6 +20,7 @@ export class LibraryCatalog{
   const heading=el('div','page-heading');const text=el('div');text.append(el('h1','','文献库'));
   this.actions=el('div','catalogue-actions');
   this.actions.append(button('研究地图 ↗',onMap));
+  this.actions.append(button('研究记录',()=>go('contexts')),button('证据清单',basket));
   heading.append(text,this.actions);root.append(heading);
   this.toolbar=el('section','page-card catalogue-toolbar');this.q=field('检索标题、作者、DOI、标签或笔记','search');this.q.value=this.filters.q;
   this.pdf=select('正文范围',[['all','全部记录'],['available','有可用 PDF'],['missing','无可用 PDF']]);
@@ -83,6 +86,26 @@ export class LibraryCatalog{
   this.controller?.abort(); this.controller=new AbortController();
   this.summary.textContent=more?'正在加载下一页…':'正在读取文献与分类…';
   this.root.setAttribute('aria-busy','true');this.more.hidden=true;
+  const preview=setTimeout(async()=>{
+   const f=this.filters;
+   if(this.data||more||token!==this.token||f.topic||f.batch||f.state||f.starred||f.tag||f.year_from||f.year_to||
+      f.processed||f.recent_days||f.label_status!=='all'||f.sort!=='recent'||Object.values(f.facets).some(a=>a.length))return;
+   try{
+    const params=new URLSearchParams({q:f.q,fulltext:f.fulltext,limit:16,compact:true,first_page:true});
+    const result=await readerAPI('/papers?'+params,{signal:this.controller.signal});
+    if(this.data||token!==this.token||!this.root.hasAttribute('aria-busy')||!result.papers?.length)return;
+    const first=el('div','ux-preview');
+    first.append(el('p','ux-muted','首批题录已就绪，可直接打开。完整筛选与分类核对后自动更新。'));
+    for(const row of result.papers){
+     const entry=el('article','ux-item');
+     const read=()=>row.latest_reading_id||row.processable?this.onRead({...row,reading_id:row.latest_reading_id}):this.onOpen(row.id);
+     entry.append(button(row.title||row.id,read,'library-title'),el('small','ux-muted',[row.year,row.doi].filter(Boolean).join(' · ')));
+     first.append(entry);
+    }
+    this.list.replaceChildren(first);
+   }catch{/* The primary catalogue request supplies actionable errors and remains authoritative. */}
+  },180);
+  if(!this.data)this.list.replaceChildren();
   const waiting=setTimeout(()=>{
    if(token===this.token&&!more)this.summary.textContent='正在核对本地 PDF 与已有解读标签，首次加载需要一些时间。';
   },2500);
@@ -108,7 +131,7 @@ export class LibraryCatalog{
      button('清空条件',()=>this.preset({}),'text-button'));
    if(!this.data)this.summary.append(button('重试',()=>this.load(),'text-button'));
    throw error;
-  }finally{clearTimeout(waiting);if(token===this.token)this.root.removeAttribute('aria-busy');}
+  }finally{clearTimeout(waiting);clearTimeout(preview);if(token===this.token)this.root.removeAttribute('aria-busy');}
  }
  async refreshAfterEdit(){await this.load();if(this.currentPaper&&!this.detail.hidden)await this.onOpen(this.currentPaper);}
  async saveView(id=null){if(!this.data)throw Error('文献列表正在加载，请稍后保存。');const proposed=this.viewName.value.trim();if(this.data.views.some(v=>v.id!==id&&v.title.trim().toLocaleLowerCase()===proposed.toLocaleLowerCase()))throw Error('已有同名视图，请更新当前视图或使用新名称。');if(!this.viewName.value.trim())throw Error('请填写筛选视图名称。');const r=await readerAPI('/library/catalog/views',{method:'POST',body:{title:this.viewName.value.trim(),filters:this.filters,view_id:id||null,expected_revision:this.data.revision}});this.activeView=r.view_id;this.viewDirty=false;await this.load();notice('筛选规则已保存；新加入的匹配文献会自动进入此视图。');}
@@ -202,6 +225,12 @@ export class LibraryCatalog{
   const clear=button('清空',async()=>{this.selected.clear();this.selectionRows.clear();this.syncSelection();},'text-button');
   const count=el('span','','已选 '+this.selected.size+' 篇'+(this.selected.size>visible?' · 含其他页 '+(this.selected.size-visible)+' 篇':''));
   this.bulk.append(count,clear,network,review);
+  const chosen=[...this.selectionRows.values()];
+  if(chosen.length===2&&chosen.every(p=>p.reading_id))this.bulk.append(button('双篇对照',()=>comparePDFs(chosen)));
+  this.bulk.append(button('加入证据清单',()=>{
+    if(chosen.some(p=>!p.reading_id))throw Error('请先移除尚无可用解读的条目。');
+    collect(chosen.map(({reading_id,title})=>({reading_id,title})));
+  }));
   const selected=el('details','catalogue-selected');
   this.selectionDetails=selected;selected.open=!!wasOpen;
   const missing=[...this.selectionRows.values()].filter(p=>!p.reading_id);
@@ -236,7 +265,12 @@ export class LibraryCatalog{
   this.bulk.append(tools);
  }
  renderList(){this.list.replaceChildren();if(!this.rows.length){
-  this.list.append(el('p','quiet-empty','当前筛选没有文献。可以取消上方筛选条件。'));
+  if(this.filters.fulltext==='available' && this.data?.overall_counts?.total){
+   this.list.append(el('p','quiet-empty','没有符合条件的可用 PDF。'),
+    button('同时查看未关联正文的题录',()=>this.change({fulltext:'all'}),'text-button'));
+  }else{
+   this.list.append(el('p','quiet-empty','当前筛选没有文献。可以取消上方筛选条件。'));
+  }
   const q=this.filters.q.trim();
   if(q){
    this.list.append(el('p','help',this.q.title));

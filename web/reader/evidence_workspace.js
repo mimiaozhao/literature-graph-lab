@@ -1,7 +1,11 @@
 import {readerAPI} from './api.js';
 import {el,action,loading,notice,enc} from './ui.js';
+import {go,scopeTools,budgets,grantTypes,discoveryPanel,coverageSummary,box} from './research_tools.js?v=20261218';
+import {writingPanel,framework,goalFields} from './writing_tools.js?v=20261218';
 
 const names = {decompose:'拆解问题',retrieve:'检索与原文定位',assess:'核对证据与缺口',answer:'形成回答',audit:'审核引用',
+  language:'语言审查与复核',framework_review:'确认项目论证框架',awaiting_confirmation:'等待确认',draft:'草稿待完善',
+  whole_audit:'核对全文与指南',final_check:'核对交付条件',edit_audit:'核查修改',reaudit:'重新审查',reaudit_done:'保存审查结果',
   evidence:'等待文献证据',map:'梳理目标与技术路线',sections:'分节写作',section_audit:'审核本节',complete:'已完成',
   queued:'排队中',running:'进行中',paused:'已暂停',failed:'需要处理',cancelled:'已取消',completed:'已完成',
   supported:'有支持',partial:'部分支持',missing:'缺少证据',disputed:'有分歧'};
@@ -50,7 +54,7 @@ export class EvidenceWorkspace {
     const epoch=++this.initTicket;
     if(!this.ready)this.setup();
     const needsTemplate=this.grant&&!this.template;
-    const ready=await Promise.allSettled([this.history(),needsTemplate?readerAPI('/proposals/template'):null]);
+    const ready=await Promise.allSettled([this.history(),needsTemplate?readerAPI('/proposals/template?kind='+this.kind.value):null]);
     if(epoch!==this.initTicket||this.root.hidden)return;
     if(needsTemplate&&!this.template&&ready[1].status==='fulfilled')this.mapFields(ready[1].value,this.saved.mapping);
     const failure=ready.find(r=>r.status==='rejected');
@@ -72,8 +76,24 @@ export class EvidenceWorkspace {
     ++this.ticket;this.controller?.abort();this.current=null;this.selectedId=null;
     this.recent.value='';this.renderStart();this.routeTo(null,null,push);
   }
+  useContext(detail){
+    if(!this.ready)this.setup();
+    this.clear(false);
+    if(detail.question)this.question.value=detail.question;
+    const options={...this.options.options(),context_id:detail.context_id||null,
+      directions:detail.directions||[],set_id:detail.set_id||null,review_id:detail.review_id||null,novelty_id:detail.novelty_id||null};
+    const tools=scopeTools(options,this.grant?'proposal':'trace',this.depth);
+    this.options.root.replaceWith(tools.root);this.options=tools;
+    if(this.grant){
+      if(detail.trace_id&&![...this.reuse.options].some(x=>x.value===detail.trace_id))
+        this.reuse.add(new Option(detail.question||'关联追查',detail.trace_id));
+      this.reuse.value=detail.trace_id||'';this.saved.reuse=this.reuse.value;
+    }
+    this.persist();this.question.focus();
+  }
   persist(){
-    const value={question:this.question.value,depth:this.depth.value,request:this.request,workspace:this.workspace};
+    const value={question:this.question.value,depth:this.depth.value,request:this.request,workspace:this.workspace,
+      options:this.options.options(),kind:this.kind?.value};
     if(this.grant){
       Object.assign(value,{idea:this.idea.value,files:this.files,reuse:this.reuse.value||this.saved.reuse||'',
         mapping:!this.template?this.saved.mapping:this.mapping.map(row=>({key:row.key,title:row.title.value,checked:row.on.checked,
@@ -94,15 +114,29 @@ export class EvidenceWorkspace {
     grid.append(aside,panel);this.root.append(this.initError,this.sync,grid);this.panel=panel;
     this.question=el('textarea','');this.question.rows=3;
     this.question.placeholder=this.grant?'填写拟申报的项目题目':'输入一个具体问题，例如：蜂窝结构的吸能与哪些几何参数有关？';
-    this.depth=select([['standard','标准 · 12 篇 / 2 轮'],['deep','深入 · 30 篇 / 3 轮']]);
-    this.question.maxLength=20000;this.question.value=saved.question||'';this.depth.value=saved.depth||'standard';
-    aside.append(field(this.grant?'项目题目':'研究问题',this.question),field('追查范围',this.depth));
+    this.depth=select([['standard','标准 · 12 篇 / 2 轮'],...budgets.slice(1)]);
+    this.question.maxLength=20000;this.question.value=saved.question||'';this.depth.value=saved.depth||(this.grant?'writing':'standard');
+    this.options=scopeTools(saved.options,this.grant?'proposal':'trace',this.depth);
+    if(this.grant){
+      this.kind=select(grantTypes);this.kind.value=saved.kind||'science';
+      this.kind.onchange=()=>action(null,async()=>{
+        const choice=this.kind.value;
+        if(!this.files.some(f=>f.role==='template')){
+          const data=await readerAPI('/proposals/template?kind='+choice);
+          if(this.kind.value!==choice||this.files.some(f=>f.role==='template'))return;
+          this.mapFields(data);
+        }
+        this.persist();
+      });
+      aside.append(field('申报类型',this.kind));
+    }
+    aside.append(field(this.grant?'项目题目':'研究问题',this.question),field('追查范围',this.depth),this.options.root);
     if(this.grant){
       this.idea=el('textarea','');this.idea.rows=5;this.idea.placeholder='说明要解决的问题、已有基础和计划采用的方法。';
       this.idea.maxLength=20000;this.idea.value=saved.idea||'';
       aside.append(field('项目设想、目标与拟开展的工作',this.idea));
       this.reuse=select([['','根据本项目问题追查']]);aside.append(field('文献证据包',this.reuse));
-      const role=select([['template','Word 填写模板'],['guide','本次指南'],['team','团队成果或条件'],['example','往年申请书（体例参考）']]);
+      const role=select([['template','Word 填写模板'],['guide','本次指南'],['team','团队成果或条件'],['data','实验数据与设备条件'],['requirements','工程需求与指标'],['example','往年申请书（体例参考）']]);
       const file=input('file');file.accept='.docx,.pdf,.md,.txt';
       role.onchange=()=>{file.accept=role.value==='template'?'.docx':'.docx,.pdf,.md,.txt';};
       role.onchange();
@@ -138,8 +172,10 @@ export class EvidenceWorkspace {
       if(this.sending)return;
       if(this.uploading||this.file?.files.length)throw Error('先点击“添加材料”上传所选文件，或清空文件选择。');
       const q=this.question.value.trim();if(!q)throw Error('请填写题目或问题。');
-      const body={question:q,depth:this.depth.value};
+      const body={question:q,depth:['deep','intensive'].includes(this.depth.value)?'deep':'standard',options:this.options.options()};
       if(this.grant){
+        body.options.grant_type=this.kind.value;
+        if(this.reuse.value&&body.options.set_id)throw Error('请选择证据集合或已有追查中的一种。');
         if((this.saved.reuse&&!this.reuse.value)||this.reuse.selectedOptions[0]?.disabled)throw Error('请先确认可用的文献证据包。');
         if(!this.mapping.some(x=>x.on.checked))throw Error('请选定至少一个模板填写位置。');
         for(const row of this.mapping.filter(x=>x.on.checked)){
@@ -178,13 +214,13 @@ export class EvidenceWorkspace {
       const row=el('div','writing-file');
       const remove=btn('移除',async()=>{
         if(asset.role==='template'){
-          const template=await readerAPI('/proposals/template');
+          const template=await readerAPI('/proposals/template?kind='+this.kind.value);
           if(!this.files.includes(asset))return;
           this.mapFields(template);
         }
         this.files=this.files.filter(f=>f!==asset);this.renderFiles();this.persist();
       });
-      const role={team:'团队材料',example:'体例参考',guide:'申报指南',template:'模板'}[asset.role];
+      const role={team:'团队材料',data:'数据与条件',requirements:'工程需求',example:'体例参考',guide:'申报指南',template:'模板'}[asset.role];
       row.append(el('span','',role+' · '+asset.name),remove);this.fileList.append(row);
     }
   }
@@ -280,7 +316,10 @@ export class EvidenceWorkspace {
       const option=[...this.recent.options].find(o=>o.value===id);
       if(option&&!version)option.textContent=data.question+' · '+(names[data.execution_status]||data.execution_status);
       this.renderTask(data);
-      if(data.execution_status!=='completed')return;
+      if(data.phase==='framework_review'&&data.execution_status==='awaiting_confirmation'){
+        this.panel.append(framework(data,payload=>this.mutate(data,'confirm',payload)));return;
+      }
+      if(!['completed','draft'].includes(data.execution_status))return;
       if(this.grant){this.renderGrant(data);return;}
       const result=await read('?view=answer');
       if(current())this.renderAnswer(data,result);
@@ -337,22 +376,27 @@ export class EvidenceWorkspace {
     for(const op of ['pause','resume','cancel']){
       if(op==='pause'&&!['queued','running'].includes(data.execution_status))continue;
       if(op==='resume'&&!['paused','failed'].includes(data.execution_status))continue;
-      if(['completed','cancelled'].includes(data.execution_status))continue;
+      if(['completed','draft','cancelled'].includes(data.execution_status))continue;
       actions.append(btn({pause:'暂停',resume:'从断点继续',cancel:'取消任务'}[op],async()=>{
         if(op==='cancel'&&!confirm('取消本任务？取消后不能继续生成。'))return;
         return this.mutate(data,'control',{action:op});
       }));
     }
-    if(this.grant&&data.phase==='evidence'&&data.trace_id){
+    if(this.grant&&data.trace_id){
       actions.append(link('查看关联追查','/reader/?view=trace&task='+enc(data.trace_id)));
     }
-    if(data.execution_status!=='completed')return;
+    if(data.context_id&&!historical)actions.append(btn('研究记录',()=>go('contexts',{id:data.context_id})));
+    if(!['completed','draft'].includes(data.execution_status))return;
+    if(data.map_coverage){const d=box('方向覆盖情况');d.append(coverageSummary(data.map_coverage));this.panel.append(d);}
+    if(data.context_id&&!historical)this.panel.append(discoveryPanel(data.context_id));
     if(!this.grant&&this.onReview&&data.evidence_count>0){
       const use=btn('用这些证据写综述',()=>this.onReview(data));use.className='button primary';actions.append(use);
+      actions.append(btn('用于申报书',()=>go('proposals',{trace_id:data.id,question:data.question,context_id:data.context_id})));
     }
+    const draft=data.execution_status==='draft';
     for(const format of this.grant?['docx','md','json']:['md','json']){
-      const suffix=this.grant?'&version='+data.version:'';
-      const exportButton=btn(({docx:'导出 Word',md:'导出 Markdown',json:'证据清单'})[format],async()=>{
+      const suffix=this.grant?'&version='+data.version+(draft?'&allow_draft=true':''):'';
+      const exportButton=btn(({docx:draft?'导出 Word 草稿':'导出 Word',md:'导出 Markdown',json:'证据清单'})[format],async()=>{
         const response=await fetch('/api/v1/reader'+this.api+'/'+enc(data.id)+'/export?format='+format+suffix);
         if(!response.ok){
           const reason=await response.json().catch(()=>({}));
@@ -361,7 +405,7 @@ export class EvidenceWorkspace {
         const file=await response.blob();if(!file.size)throw Error('导出结果为空，请重试。');
         const a=link('',URL.createObjectURL(file));
         const name=data.question.replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').slice(0,65);
-        a.download=name+(this.grant?' - 第'+data.version+'版':'')+'.'+format;
+        a.download=name+(this.grant?' - 第'+data.version+'版':'')+(draft?' - 草稿':'')+'.'+format;
         document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
       });
       if(format==='docx')exportButton.className='button primary';
@@ -433,20 +477,88 @@ export class EvidenceWorkspace {
     if(r.reading_id)return btn(label,()=>this.reading.openID(r.reading_id,{page:r.page,bbox:r.bbox,node_id:r.node_id,card_id:r.card_id}));
     return btn(label,()=>this.reading.openFileEvidence(r.file_id,{...r,title:r.paper.title}));
   }
+  supplement(s){
+    const panel=box('补交材料，更新指定栏目'),list=el('div','ux-stack'),output=el('p','ux-muted');
+    const files=input('file'),role=select([['team','团队成果或条件'],['data','实验数据与设备条件']]);
+    files.accept='.docx,.pdf,.md,.txt';files.multiple=true;
+    const picks=[];
+    for(const f of s.body_fields){
+      const data=s.drafts[f.key],n=data?.missing?.length||0;
+      const line=el('label','ux-check'),check=input('checkbox');
+      line.append(check,document.createTextNode(f.title+(n?' · 有 '+n+' 条待补说明':'')));list.append(line);
+      picks.push({key:f.key,check,n});
+    }
+    const toggle=el('div','ux-toolbar');
+    toggle.append(btn('选择有待补说明的栏目',()=>picks.forEach(x=>x.check.checked=!!x.n)),
+                  btn('全选',()=>picks.forEach(x=>x.check.checked=true)),btn('清空',()=>picks.forEach(x=>x.check.checked=false)));
+    let key=uid();
+    const reset=()=>key=uid();
+    panel.onchange=reset;
+    panel.append(el('p','ux-muted','保留现有目录、论证框架和原文依据。只重新撰写勾选的栏目，再核对全稿。上一版可随时查看。'),
+        field('补充材料类型',role),field('选择补充材料（支持多选）',files),toggle,list,output);
+    panel.append(btn('提交材料并核对所选栏目',async()=>{
+      const keys=picks.filter(x=>x.check.checked).map(x=>x.key),chosen=Array.from(files.files);
+      if(!chosen.length||!keys.length)throw Error('请选择材料和受影响的栏目。');
+      files.disabled=role.disabled=true;
+      const request=key,identity=this.ticket,ids=[];
+      try{
+        for(const [i,f] of chosen.entries()){
+          output.textContent='读取材料 '+(i+1)+' / '+chosen.length;
+          const data=new FormData();data.set('workspace',s.workspace);data.set('role',role.value);data.set('file',f);
+          const result=await readerAPI('/proposals/materials',{method:'POST',body:data});
+          if(!panel.isConnected||this.ticket!==identity||key!==request){output.textContent='选择已变动，没有开始写作。';return;}
+          ids.push(result.id);
+        }
+        output.textContent='正在创建新版本…';
+        if(!await this.mutate(s,'supplement',{assets:ids,sections:keys,request_id:request}))output.textContent='未创建版本，请检查提示。';
+      }catch(e){output.textContent=e.message;throw e;}
+      finally{files.disabled=role.disabled=false;}
+    }));
+    return panel;
+  }
   renderGrant(s){
     const latest=s.latest_version??s.versions?.at(-1);
     const canEdit=!latest||latest===s.version;
-    const caveats=[...new Set([...(s.matrix.gaps||[]),...Object.values(s.drafts).flatMap(d=>d.missing||[])])];
-    if(caveats.length){
-      const box=el('details','ew-warnings');box.append(el('summary','','待补材料与说明（'+caveats.length+'）'));
-      for(const gap of caveats)box.append(el('p','',gap));this.panel.append(box);
+    const caveats=[...new Set([...(s.missing||[]),...(s.options&&Array.isArray(s.missing)?[]:s.matrix.gaps||[]),
+      ...Object.values(s.drafts).flatMap(d=>d.missing||[])])];
+    if(canEdit){
+      const editor=box('语言审查、局部编辑与版本对照');
+      editor.ontoggle=()=>{if(editor.open&&editor.childElementCount===1)editor.append(writingPanel(s,true,()=>this.load(s.id)));};
+      this.panel.append(editor);
     }
+    if(caveats.length){
+      const warnings=el('details','ew-warnings'),grouped=new Map();
+      warnings.append(el('summary','','待补材料与说明（'+caveats.length+'）'));
+      for(const f of s.sections){
+        const item=s.drafts[f.key];if(!item)continue;
+        for(const msg of [...(item.missing||[]),...item.paragraphs.flat().filter(p=>p.kind==='gap').map(p=>p.text)]){
+          if(!grouped.has(msg))grouped.set(msg,[]);grouped.get(msg).push(f.title);
+        }
+      }
+      const search=input('search'),items=el('div','ux-stack');
+      search.placeholder='按栏目或关键词查找，如设备、预算';search.setAttribute('aria-label','筛选待补说明');
+      const draw=()=>{
+        items.replaceChildren();const buckets=new Map(),term=search.value.trim().toLowerCase();
+        for(const gap of caveats){
+          const title=[...new Set(grouped.get(gap)||[])].join(' / ')||'整份申请书';
+          if(!(title+gap).toLowerCase().includes(term))continue;
+          if(!buckets.has(title))buckets.set(title,[]);buckets.get(title).push(gap);
+        }
+        for(const [title,rows] of buckets){
+          const group=box(title+' · '+rows.length+' 条',!!term||buckets.size===1);
+          for(const gap of rows)group.append(el('p','',gap));items.append(group);
+        }
+        if(!buckets.size)items.append(el('p','ux-muted','没有找到匹配的说明。'));
+      };
+      search.oninput=draw;draw();warnings.append(search,items);this.panel.append(warnings);
+    }
+    if(canEdit&&s.options&&s.workspace&&s.body_fields?.length)this.panel.append(this.supplement(s));
     for(const [index,obj] of s.matrix.objectives.entries()){
       const key='litreader:grant-edit:'+s.id+':'+s.version+':'+index;
       const draft=localDraft(key);
       const d=el('details','ew-need');d.append(el('summary','',(canEdit?'调整目标 · ':'查看目标 · ')+obj.objective));
       const fields={};
-      for(const [id,name] of labels){
+      for(const [id,name] of s.grant_type?goalFields(s):labels){
         const t=el('textarea');t.value=canEdit?draft[id]??obj[id]:obj[id];
         t.readOnly=!canEdit;fields[id]=t;d.append(field(name,t));
       }
@@ -466,6 +578,12 @@ export class EvidenceWorkspace {
     for(const f of s.sections){
       const draft=s.drafts[f.key];if(!draft)continue;
       this.panel.append(el('h3','',f.title));
+      const body=draft.paragraphs.flat();
+      const n=body.reduce((total,r)=>total+[...r.text.trim()].length,0);
+      const facts=body.filter(r=>r.kind==='literature'),bound=facts.filter(r=>r.refs?.length).length;
+      this.panel.append(el('p','ux-muted',n+' 字'+(f.max_chars?' / 上限 '+f.max_chars+' 字':'')+
+        (facts.length?' · 文献陈述已绑定 '+bound+' / '+facts.length:'')+
+        (draft.missing?.length?' · 待补说明 '+draft.missing.length+' 条':'')));
       for(const para of draft.paragraphs){
         const text=para.map(st=>st.text).join('');
         this.panel.append(el('p','ew-answer',text));

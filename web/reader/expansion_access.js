@@ -13,15 +13,21 @@ export class ExpansionAccessPanel {
       const epoch=w.loadEpoch=(w.loadEpoch||0)+1;
       const result=await readerAPI(`/expansions/${encodeURIComponent(sessionID)}/${path}`,{method:'POST',body});
       if(w.loadEpoch!==epoch||w.session?.id!==sessionID)return;
+      if(path==='catalog-downloads' && w.session.kind && w.session.kind!=='all') {
+        await w.load(sessionID,false,w.offset,w.session.kind);
+        return w.session;
+      }
       w.session=result;w.offset=result.offset||0;this.key=null;w.render(true);await w.history();return result;
     }
     finally{this.busy=false;w.accessBusy=false;}
   }
   render(s){
-    this.root.hidden=!s?.access_policy;if(this.root.hidden)return;
+    this.root.hidden=!s?.access_policy||['strategy_review','needs_input','planning'].includes(s.phase);
+    if(this.root.hidden)return;
     if(this.sessionID!==s.id){this.sessionID=s.id;this.requirements='';this.selected=new Set();this.omitted=new Set();this.requests.clear();this.snapshot=null;}
     const openings=s.platform_openings||[],rows=s.platforms||[];
-    const key=JSON.stringify([s.id,s.revision,s.phase,s.round,s.access_snapshot,s.counts.success,openings,rows.map(x=>[x.id,x.total,x.accepted,x.unscreened])]);
+    const key=JSON.stringify([s.id,s.revision,s.phase,s.round,s.access_snapshot,s.counts.success,openings,
+      rows.map(x=>[x.id,x.total,x.accepted,x.unscreened,x.login_kind,x.institution_name])]);
     if(this.key===key)return;this.key=key;
     if(this.snapshot!==s.access_snapshot||s.access_selection){
       this.snapshot=s.access_snapshot;this.selected=new Set(s.access_selection?.platform_ids||[]);this.omitted=new Set();
@@ -43,8 +49,10 @@ export class ExpansionAccessPanel {
     }
     const opened=openings.filter(x=>['opened','reused'].includes(x.status)).length;
     const institution=rows.find(x=>x.institution_name)?.institution_name;
-    if(s.phase==='opening_platforms')this.root.append(el('p','',`正在准备机构登录页 ${opened}/${openings.length}，请在 Edge 中登录。`));
-    if(s.phase==='access_review')this.root.append(el('p','',`请选择可访问的平台。${institution?'当前机构为'+institution+'。':''}开放获取平台无需登录。`));
+    if(s.phase==='opening_platforms')this.root.append(el('p','',`正在准备机构登录页 ${opened}/${openings.length}，请在已连接的浏览器中登录。`));
+    if(s.phase==='access_review')this.root.append(el('p','',s.scihub_fallback?
+      '选择本轮要下载的平台及论文。学校通道失败时自动尝试 Sci-Hub，仅在勾选范围内补位。':
+      `请选择可访问的平台。${institution?'当前机构为'+institution+'。':''}开放获取平台无需登录。`));
     const checks=new Map(),platformFor=new Map();
     for(const row of rows)for(const id of row.paper_ids||[])platformFor.set(id,row.id);
     this.platformFor=platformFor;this.paperChecks=new Map();
@@ -79,10 +87,17 @@ export class ExpansionAccessPanel {
       const platform=el('td');
       platform.append(el('span','',row.name));
       if(row.login_kind==='institution'){
-        const login=el('button','text-button','在 Edge 打开机构登录');login.type='button';login.disabled=!['access_review','paused','round_review','partial'].includes(s.phase);
+        const login=el('button','text-button','打开机构登录页');login.type='button';login.disabled=!['access_review','paused','round_review','partial'].includes(s.phase);
         login.onclick=()=>action(login,()=>this.openLogins(s,[row.id]));platform.append(login);
-      }else platform.append(el('small','help',row.login_kind==='open_access'?'开放获取，无需机构登录':row.login_kind==='institution_config_required'?'需要先配置学校机构认证入口':'机构入口待核实'));
-      platform.append(el('small','help',row.browser_download_supported?'可尝试登录态或公开全文下载':'尝试公开全文；其他全文可手动下载后导入'));
+      }else if(row.login_kind==='institution_config_required'){
+        const settings=el('button','text-button','设置学校与机构登录 ↗');
+        settings.type='button';
+        settings.onclick=()=>this.workspace.onSettings('institution');
+        platform.append(el('small','help','需要学校提供的机构认证入口。'),settings);
+      }else if(row.login_kind==='repository'){
+        platform.append(el('small','help','机构库可直接检索，部分全文可能受限。'));
+      }else platform.append(el('small','help',row.login_kind==='open_access'?'开放获取，无需机构登录':'机构入口待核实'));
+      platform.append(el('small','help',row.browser_download_supported?'可尝试登录态或公开全文下载':'尝试获取公开全文。其他全文可手动下载后导入。'));
       if(row.doi_inferred)platform.append(el('small','help',` ${row.doi_inferred}篇依据 DOI 前缀归属，待原文核验`));
       tr.append(platform);for(const name of ['total','this_round','accepted','unscreened','existing'])tr.append(el('td','',row[name]));body.append(tr);
     }
@@ -95,10 +110,10 @@ export class ExpansionAccessPanel {
     const buttons=el('div','inline-actions');this.root.append(buttons);
     if(['access_review','paused','round_review','partial'].includes(s.phase)){
       if(rows.some(x=>x.login_kind==='institution')){
-        const open=el('button','button secondary','在 Edge 后台打开全部机构登录页');open.type='button';open.onclick=()=>action(open,()=>this.openLogins(s));buttons.append(open);
+        const open=el('button','button secondary','打开全部机构登录页');open.type='button';open.onclick=()=>action(open,()=>this.openLogins(s));buttons.append(open);
       }
       if(s.phase==='access_review'){
-      use=el('button','button primary','我已登录，按勾选平台继续');use.type='button';use.onclick=()=>action(use,async()=>{
+      use=el('button','button primary','确认下载范围并继续');use.type='button';use.onclick=()=>action(use,async()=>{
         const ids=[...this.selected].sort();if(!ids.length)throw Error('请勾选可访问的平台，或在下方调整检索要求。');
         const available=eligibleIds(),chosen=available.filter(id=>!this.omitted.has(id)).sort();
         if(available.length&&!chosen.length)throw Error('请选择至少一篇候选文献。');
@@ -113,7 +128,7 @@ export class ExpansionAccessPanel {
     if(s.phase==='round_planning')this.root.append(el('p','',`原模型正在根据你的要求和可访问平台评估第${s.round+1}轮策略，尚未启动下一轮检索。`));
     if(s.round_rationale)this.root.append(el('p','',s.round_rationale));
   }
-  pageControls(){
+  pageControls(filteredIds){
     const tools=el('div','inline-actions expansion-page-choices');
     const toggle=el('input');toggle.type='checkbox';toggle.setAttribute('aria-label','选择本页可下载候选');
     const label=el('label','checkbox-label');label.append(toggle,el('span','','本页全选'));
@@ -126,7 +141,20 @@ export class ExpansionAccessPanel {
     };
     const back=el('button','text-button','返回平台确认 ↑');back.type='button';
     back.onclick=()=>{this.use?.scrollIntoView({block:'center'});this.use?.focus({preventScroll:true});};
-    tools.append(label,this.pageSummary,back);this.syncPageChoices();return tools;
+    tools.append(label,this.pageSummary);
+    if(filteredIds?.length){
+      const only=el('button','text-button','仅选此类（全部分页）');
+      only.type='button';
+      only.onclick=()=>{
+        const keep=new Set(filteredIds.filter(id=>this.selected.has(this.platformFor.get(id))));
+        if(!keep.size){notice('请先在上方选择该类文献对应的可访问平台。',true);return;}
+        this.omitted=new Set([...this.platformFor.keys()].filter(id=>!keep.has(id)));
+        this.updateChoices();
+        notice('已从选中平台保留此类候选 '+keep.size+' 条，请返回上方确认。');
+      };
+      tools.append(only);
+    }
+    tools.append(back);this.syncPageChoices();return tools;
   }
   syncPageChoices(){
     if(!this.pageToggle)return;
@@ -148,7 +176,7 @@ export class ExpansionAccessPanel {
   }
   async openLogins(s,platform_ids=null){
     const state=await this.workspace.refreshBrowser();
-    if(state?.status!=='connected'&&!await this.workspace.startPrompt.ask('已连接，打开机构登录页'))return;
+    if(state?.status!=='connected'&&!await this.workspace.startPrompt.ask('已连接，打开机构登录页',{requireConnection:true}))return;
     return this.apply('platforms/open',{expected_revision:s.revision,platform_ids},s.id);
   }
   roundChoice(s){

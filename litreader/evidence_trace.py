@@ -12,6 +12,12 @@ from .evidence_sources import EvidenceSources,frozen_sources,source_url,unique
 BUDGETS = {"standard":(12,6,2,"800–1500"),"deep":(30,8,3,"2000–3500")}
 
 
+def budget(s):
+    if not s.get('options'):return BUDGETS[s['depth']]
+    opts=s['options']
+    return opts['papers'],(6 if opts['papers']<=12 else 8),opts['rounds'],('800–1500' if opts['papers']<=12 else '2000–3500')
+
+
 class Need(StrictModel):
     question: NonEmpty
     queries: list[NonEmpty] = Field(min_length=1,max_length=2)
@@ -145,18 +151,42 @@ class EvidenceTrace(WritingFlow):
         super().__init__(service)
         self.sources = EvidenceSources(service)
 
-    def create(self,question,depth,request_id):
+    def create(self,question,depth,request_id,options=None):
         question = question.strip()
         if not question or depth not in BUDGETS:
             raise ValueError("INVALID_TRACE_REQUEST")
         params = {"question":question,"depth":depth}
-        return self.summary(self.new(request_id,params,lambda:{
-            **params,"phase":"decompose","snapshot":frozen_sources(self.service.lab),"round":0,"papers":{},
-            "evidence":{},"trace":[],"gaps":[],"findings":[],"used_queries":[],"repair_count":0}))
+        from .research_space import coerce_budget,map_scope,filter_scope,pinned,coverage
+        params.update(coerce_budget(options))
+        def initial():
+            snapshot=frozen_sources(self.service.lab)
+            meta={}
+            if options is not None:
+                scope=map_scope(self.service,question,params['options']['directions'])
+                if params['options'].get('set_id'):
+                    items=pinned(self.service,params['options']['set_id'])
+                    for row in items:
+                        pid=row['paper_id']
+                        if row.get('file_id'):
+                            snapshot['readings'].pop(pid,None)
+                            snapshot['pdfs'][pid]={'file_id':row['file_id'],'sha256':row['pdf_sha256']}
+                        else:
+                            snapshot['pdfs'].pop(pid,None)
+                            snapshot['readings'][pid]={k:row[k] for k in ('reading_id','pdf_sha256','knowledge_sha256','source_map_sha256')}
+                    ids={r['paper_id'] for r in items}
+                    snapshot={k:{pid:v for pid,v in group.items() if pid in ids} for k,group in snapshot.items()}
+                    params['options']['papers']=max(len(ids),params['options']['papers'])
+                    meta['pinned_items']=items
+                else:snapshot=filter_scope(snapshot,scope)
+                meta.update(map_scope=scope,map_coverage=coverage(scope,set(snapshot['readings'])|set(snapshot['pdfs'])))
+            return {**params,**meta,"phase":"decompose","snapshot":snapshot,"round":0,"papers":{},
+                    "evidence":{},"trace":[],"gaps":[],"findings":[],"used_queries":[],"repair_count":0}
+        return self.summary(self.new(request_id,params,initial))
 
     def summary(self,s):
         return {**super().summary(s),"round":s["round"],"papers_checked":len(s["papers"]),
-                "round_limit":BUDGETS[s["depth"]][2],"batch_count":len(s.get("batch_list",[])),
+                "round_limit":budget(s)[2],"batch_count":len(s.get("batch_list",[])),
+                "context_id":s.get('context_id'),"map_coverage":s.get('map_coverage'),"options":s.get('options'),
                 "batches_checked":s.get("batch_cursor",0),
                 "evidence_count":len(s["evidence"]),"stop_reason":s.get("stop_reason")}
 
@@ -193,7 +223,7 @@ class EvidenceTrace(WritingFlow):
         return value
 
     def _round(self,s):
-        cap,_,max_rounds,_=BUDGETS[s["depth"]]
+        cap,_,max_rounds,_=budget(s)
         queries = s["queries"]
         papers,evidence=dict(s["papers"]),dict(s["evidence"])
         added, packets, context_terms, errors = [], [], [], []
@@ -206,7 +236,11 @@ class EvidenceTrace(WritingFlow):
                 return
             pid=packet["paper_id"]
             paper=packet["paper"]
-            errors.extend(packet["gaps"])
+            for gap in packet['gaps']:
+                if isinstance(gap,dict):
+                    detail=gap.get('reason') or gap.get('message') or gap.get('code') or '原文片段信息不完整'
+                    errors.append(f"{pid} · {detail}")
+                else:errors.append(str(gap))
             if not packet["records"]:
                 return
             papers[pid]={"title":paper.get("title",pid),"doi":paper.get("doi"),"year":paper.get("year"),
@@ -226,7 +260,39 @@ class EvidenceTrace(WritingFlow):
         raw_slots=0
         if s["round"] and s["snapshot"]["pdfs"]:
             raw_slots=min(2,allowance)
-        rows=select_papers(self.service.search_engine,queries,s["snapshot"],max(15,cap*2),errors)
+        if s.get('pinned_items'):
+            from .dualrag.retrieval import evidence_artifact
+            items=s['pinned_items']
+            rids=unique(r['reading_id'] for r in items)
+            gateway=self.service.lab.review.gateway
+            target=cap
+            for i in range(0,len(rids),8):
+                snap=gateway.snapshot(rids[i:i+8])
+                from .pinned_evidence import collect
+                evidence_rows,gaps=collect(self.service,snap['readings'],items,s['question'])
+                errors.extend(v['reason'] for v in gaps)
+                fixed,problems=evidence_artifact(self.service,snap['readings'],evidence_rows,None)
+                errors.extend(v['reason'] for v in problems)
+                for pid,p in fixed.items():
+                    row=next(r for r in items if r['paper_id']==pid)
+                    include({'paper_id':pid,'paper':p['meta'],'records':list(p['records'].values()),
+                             'layers':p['layers'],'cards':[],'gaps':[],'reading_id':None if row.get('file_id') else row['reading_id'],
+                             'file_id':row.get('file_id')})
+            rows=[]
+        else:rows=select_papers(self.service.search_engine,queries,s["snapshot"],max(15,cap*2),errors)
+        if s.get('map_scope'):
+            from .dualrag.discovery import NOTICE
+            from .dualrag.structure import structure_search
+            scope=s['map_scope']
+            if not s.get('pinned_items'):
+                found={r['paper_id'] for r in rows}
+                for hit in structure_search(self.service,queries[0],s['snapshot']):
+                    if hit['paper_id'] not in found:rows.append(hit)
+            preferred=set(scope['preferred'])
+            rows=[row for row in rows if not NOTICE.match(row['paper'].get('title') or '')]
+            rows=sorted(enumerate(rows),key=lambda pair:pair[0]-min(5,len(
+                preferred.intersection(scope['papers'].get(pair[1]['paper_id'],{}).get('paths',[]))))*2)
+            rows=[r for _,r in rows]
         def include_published(row):
             try:
                 include(self.sources.published(row,s["snapshot"]," ".join(queries)))
@@ -237,7 +303,7 @@ class EvidenceTrace(WritingFlow):
             row=next(rest,None)
             if row is None:break
             include_published(row)
-        if len(papers)<target and (s["round"]>0 or not packets):
+        if not s.get("pinned_items") and len(papers)<target and (s["round"]>0 or not packets):
             for q in queries:
                 for pid,pages in self.sources.raw_candidates(q,s["snapshot"],target,errors):
                     if len(papers)>=target:break
@@ -250,15 +316,23 @@ class EvidenceTrace(WritingFlow):
             if len(papers)>=target:break
             include_published(row)
         batch_list=list(batches(packets))
+        updates={}
+        if s.get('map_scope'):
+            from .research_space import coverage
+            from .dualrag.flow import groups
+            batch_list=list(groups((p for batch in batch_list for p in batch),110000))
+            candidate_ids=set(s.get('candidate_ids',[]))|set(papers)|{r['paper_id'] for r in rows}
+            updates={'candidate_ids':sorted(candidate_ids),'map_coverage':coverage(s['map_scope'],
+                     set(s['snapshot']['readings'])|set(s['snapshot']['pdfs']),papers,candidates=candidate_ids)}
         event={"round":s["round"],"queries":queries,"papers":[p["paper_id"] for p in packets],"added":added,
                "paths":[{"paper_id":p["paper_id"],"title":p["title"],"layers":p["layers"],"cards":p["cards"]} for p in packets],
                "warnings":unique(errors),"context_terms":unique(context_terms)[:6]}
         self.commit(s,papers=papers,evidence=evidence,trace=[*s["trace"],event],used_queries=unique(s["used_queries"]+queries),
-                    batch_list=batch_list,batch_cursor=0,round_findings=[],phase="assess")
+                    batch_list=batch_list,batch_cursor=0,round_findings=[],phase="assess",**updates)
 
     def advance(self,s):
         phase=s["phase"]
-        cap,maximum,rounds,length=BUDGETS[s["depth"]]
+        cap,maximum,rounds,length=budget(s)
         if phase=="decompose":
             needs=self.generate(s,"trace_questions",{"question":s["question"],"max_needs":maximum})["needs"]
             queries=unique([s["question"]]+[q for n in needs for q in n["queries"]])
@@ -289,8 +363,10 @@ class EvidenceTrace(WritingFlow):
             if not queries and s["round"]==0 and s["snapshot"]["pdfs"] and any(
                 row["status"] in {"missing","partial"} for row in coverage):
                 queries=[s["question"]]
-            reason=("covered" if all(f["status"] in {"supported","disputed"} for f in coverage) else
-                    "no_new_evidence" if not s["trace"][-1]["added"] else "paper_budget" if len(s["papers"])>=cap else
+            reason=("fixed_scope" if s.get('pinned_items') else
+                    "covered" if all(f["status"] in {"supported","disputed"} for f in coverage) else
+                    "no_new_evidence" if not s["trace"][-1]["added"] and (not s.get('options') or
+                       len(s['trace'])>1 and not s['trace'][-2]['added']) else "paper_budget" if len(s["papers"])>=cap else
                     "round_budget" if s["round"]+1>=rounds else "no_new_query" if not queries else "")
             self.commit(s,findings=s["findings"]+s["round_findings"],combined_findings=scoped,
                         coverage=coverage,stop_reason=reason,queries=queries,

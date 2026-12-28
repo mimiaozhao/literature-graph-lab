@@ -183,6 +183,12 @@ export class NoveltyWorkspace {
       if(!edit)$('novelty-proposition').focus({preventScroll:true});
     };
     this.overview.append(text,toggle);
+    if(['completed','completed_with_gaps'].includes(this.session.execution_status)){
+      const use=el('button','button secondary','将查新结论用于申报书');
+      use.type='button';use.onclick=()=>document.dispatchEvent(new CustomEvent('research-open',
+        {detail:{where:'proposals',novelty_id:this.session.id,question:this.session.proposition}}));
+      this.overview.append(use);
+    }
   }
   form(){
     return {proposition:$('novelty-proposition').value,scope_in:lines($('novelty-in').value),scope_out:lines($('novelty-out').value),

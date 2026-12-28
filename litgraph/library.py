@@ -41,6 +41,33 @@ class LibraryMixin:
             selected = None
         return self._primary_from_records(paper_id, self._paper_records("files", paper_id), selected, force_hash=force_hash)
 
+    def _chapter_from_library(self, paper):
+        from .books import book_isbns, work_kind
+        from .providers import norm_title, normalize_doi
+        if (work_kind(paper) != "chapter" or not paper.get("pages") or not normalize_doi(paper.get("doi"))
+                or not callable(getattr(type(self.downloader), "recover_chapter", None))):
+            return None
+        title = norm_title(paper.get("book_title") or "")
+        numbers = book_isbns(paper)
+        if not title or not numbers:
+            return None
+        aliases = ["book-isbn:" + number + ":" + title for number in numbers]
+        with self.store.tx() as db:
+            ids = [row[0] for row in db.execute(
+                "SELECT DISTINCT paper_id FROM aliases WHERE alias IN (SELECT value FROM json_each(?))",
+                (json.dumps(aliases),))]
+        # An ambiguous parent must never be chosen automatically.
+        if len(ids) != 1:
+            return None
+        book = self.store.paper(ids[0])
+        if norm_title(book.get("title") or "") != title:
+            return None
+        file = self.primary_file(ids[0])
+        path = self.verified_file_path(file) if file else None
+        if path:
+            return self.downloader.recover_chapter(paper, self.root / "downloads", book, file, path)
+        return None
+
     def is_primary_eligible(self, record):
         """Reading handoffs may not promote an unselected Zotero attachment."""
         if record.get("primary_eligible") is not False:

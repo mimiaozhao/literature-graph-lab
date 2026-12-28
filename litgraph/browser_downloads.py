@@ -14,6 +14,38 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
+def node_binary(settings):
+    configured = settings.get("node_path")
+    if configured and os.path.isfile(configured):
+        return str(configured)
+    found = shutil.which("node")
+    if found:
+        return found
+    candidates = [Path(os.environ[variable]) / "nodejs/node.exe"
+                  for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if os.environ.get(variable)]
+    if os.environ.get("LOCALAPPDATA"):
+        candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Programs/nodejs/node.exe")
+    candidates.append(Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe")
+    return next((str(path) for path in candidates if os.path.isfile(path)), None)
+
+
+def read_active_endpoint(path, *, hostname="127.0.0.1", expected_port=None):
+    try:
+        if path.name != "DevToolsActivePort" or path.is_symlink() or path.stat().st_size > 4096:
+            raise ValueError("browser_endpoint_file_invalid")
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except UnicodeDecodeError as exc:
+        raise ValueError("browser_endpoint_file_invalid") from exc
+    except OSError as exc:
+        raise ValueError("browser_endpoint_file_unavailable") from exc
+    if (len(lines) != 2 or not re.fullmatch(r"[0-9]{1,5}", lines[0])
+            or not 1 <= int(lines[0]) <= 65535
+            or expected_port is not None and int(lines[0]) != expected_port
+            or not re.fullmatch(r"/devtools/browser/[A-Za-z0-9_-]+/?", lines[1])):
+        raise ValueError("browser_endpoint_file_invalid")
+    return f"ws://{hostname}:{int(lines[0])}{lines[1]}"
+
+
 class BrowserDownloadClient:
     def __init__(self, settings=None):
         self.settings = settings or {}
@@ -29,12 +61,11 @@ class BrowserDownloadClient:
         self._lock = threading.RLock()
         self._calls = threading.RLock()
         self._last_status = {'status': 'disconnected'}
-        atexit.register(self.close)
 
     def _start(self):
         if self._process and self._process.poll() is None:
             return
-        node = self.settings.get('node_path') or shutil.which('node')
+        node = node_binary(self.settings)
         if not node:
             raise FileNotFoundError('node_runtime_not_found')
         env = dict(os.environ)
@@ -46,6 +77,7 @@ class BrowserDownloadClient:
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
         self._process = process
+        atexit.register(self.close)
         self._last_status = {'status': 'disconnected'}
         threading.Thread(target=self._read, args=(process,), daemon=True, name='browser-json-reader').start()
 
@@ -109,21 +141,9 @@ class BrowserDownloadClient:
         filename = self.settings.get('active_port_file')
         if not filename:
             return self.configured_endpoint
-        path = Path(filename)
-        if path.name != 'DevToolsActivePort':
-            raise ValueError('browser_endpoint_file_invalid')
-        try:
-            if path.stat().st_size > 4096:
-                raise ValueError('browser_endpoint_file_invalid')
-            lines = path.read_text(encoding='utf-8-sig').splitlines()
-        except OSError as exc:
-            raise ValueError('browser_endpoint_file_unavailable') from exc
         configured = urlparse(self.configured_endpoint)
-        if (len(lines) != 2 or not lines[0].isdigit()
-                or int(lines[0]) != (configured.port or 80)
-                or not re.fullmatch(r'/devtools/browser/[A-Za-z0-9_-]+/?', lines[1])):
-            raise ValueError('browser_endpoint_file_invalid')
-        return f'ws://{configured.hostname}:{int(lines[0])}{lines[1]}'
+        return read_active_endpoint(Path(filename), hostname=configured.hostname,
+                                    expected_port=configured.port or 80)
 
     def connect(self):
         with self._calls:
@@ -161,6 +181,7 @@ class BrowserDownloadClient:
 
     def close(self):
         with self._lock:
+            atexit.unregister(self.close)
             process, self._process = self._process, None
             self._last_status = {'status': 'disconnected'}
             for future in self._pending.values():

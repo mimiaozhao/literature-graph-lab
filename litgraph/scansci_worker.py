@@ -175,11 +175,19 @@ def run_job(job: dict) -> dict:
     logging.disable(logging.CRITICAL)
     supplied = job.get("config", {})
     config = {"output_dir": str(Path(job["output_path"]).parent), "cache_dir": str(state / "scansci" / "cache"), "download_strategy": "legal_only", "scihub_enabled": False, "use_tor_for_scihub": False, "vpnsci_enabled": False, "carsi_enabled": False, "ezproxy_enabled": False, "auto_relogin": False, "progress_bar_auto": False, "email": supplied.get("email", ""), "openalex_api_key": supplied.get("openalex_api_key", ""), "network_proxy": supplied.get("proxy", ""), "connect_timeout": 8, "read_timeout": supplied.get("timeout", 20), "download_deadline_seconds": supplied.get("timeout", 20), "json_probe_cache_seconds": 3600, "min_pdf_size_bytes": 1000, "allow_fake_ip_dns": bool(supplied.get("allow_fake_ip_dns", False))}
+    # A network read timeout only bounds a stall. The parent monitors file
+    # growth and honours cancellation throughout an active transfer.
+    config["download_deadline_seconds"] = min(1200, max(config["read_timeout"],
+        float(supplied.get("transfer_timeout", 720 if "total_timeout" not in supplied else 0))))
     events = []
     install_http_guard(state, config, events)
     paper, output, source = job["paper"], Path(job["output_path"]), job["source"]
     result = None
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        if source in {"repository", "repository_record"}:
+            from .repository_download import fetch_repository
+            config["max_pdf_bytes"] = int(supplied.get("max_pdf_bytes", 200 * 1024 * 1024))
+            return fetch_repository(paper, output if source == "repository" else None, config, events)
         if source == "direct_url":
             from scansci_pdf.pdf_utils import download_pdf
             url = (paper.get("urls") or {}).get("pdf", "")
@@ -195,6 +203,12 @@ def run_job(job: dict) -> dict:
             if payload:
                 output.write_bytes(payload)
                 result = {"success": True, "file": str(output), "source": "ScanSci:ElsevierAPI"}
+        elif source in {"openalex_oa", "europepmc", "pmc"}:
+            from .open_copies import try_locations
+            config["state_dir"] = str(state)
+            config["max_pdf_bytes"] = supplied.get("max_pdf_bytes", 200 * 1024 * 1024)
+            config["pmc_enabled"] = supplied.get("sources") is None or "pmc" in supplied["sources"]
+            result = try_locations(source, paper, output, config, events, public_url)
         elif source in SOURCES:
             module_name, function_name = SOURCES[source]
             fn = getattr(importlib.import_module("scansci_pdf.sources." + module_name), function_name)

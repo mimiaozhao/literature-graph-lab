@@ -1,9 +1,14 @@
 import {readerAPI} from './api.js';
+import {planView,go} from './research_tools.js?v=20261218';
+import {writingPanel} from './writing_tools.js?v=20261218';
 import {el,action,enc,link,list,loading,notice,recalled,remember} from './ui.js';
-import {button,citationIndex,dateLabel,downloadReview,endpoint,renderArticle,renderSources,showEvidence,statusName} from './review_document.js?v=20261212';
-import {draftKey,formKey,newReviewForm,outlineEditor} from './review_editor.js?v=20261212';
+import {button,citationIndex,dateLabel,downloadReview,endpoint,renderArticle,renderClaims,renderSources,showEvidence,statusName} from './review_document.js?v=20261218';
+import {draftKey,formKey,newReviewForm,outlineEditor} from './review_editor.js?v=1227';
 
 const phaseNames={terms:'提取检索概念',collect:'核对选文与原文',discover:'检索文献',interpret:'核查证据和分歧',
+  retrieve:'检索论文与地图方向',hydrate:'逐篇核对原文',chapter_plan:'建立章节论证表',language:'语言审查与复核',
+  edit_audit:'核对修改与原文',reaudit:'重新审查',reaudit_done:'归档审查',reframe:'重拟选中章节',
+  claim_prepare:'整理逐句原文',claim_check:'逐句检查论证与数据',claim_language:'检查核验后的文字',
   outline:'整理论点与目录',outline_review:'确认目录',chapter:'准备章节证据',notes:'分批核查原文',
   write:'撰写章节',compress:'精简章节篇幅',repair_units:'逐段修正引文',audit:'核对引文和数据',audit_reduce:'分批核查引用',coherence:'复核跨章一致性',
   finish:'整合引文与配图',delivered:'交付稿件',insufficient:'补充证据'};
@@ -11,6 +16,7 @@ const active=s=>['queued','running'].includes(s?.execution_status);
 const editable=s=>s?.phase==='outline_review'&&s.execution_status==='awaiting_confirmation'&&s.can_confirm!==false;
 const newest=(a,b)=>(b.updated_at||'').localeCompare(a.updated_at||'');
 const reviewUrl=id=>endpoint+'/'+enc(id);
+const recentKey='last-open-review-v2';
 const count=n=>Number(n).toLocaleString('zh-CN');
 
 function friendlyError(e){
@@ -26,7 +32,10 @@ function progressText(s){
   const p=s.progress||{},parts=[];
   if(p.chapter&&p.chapters)parts.push('第 '+p.chapter+' / '+p.chapters+' 章');
   if(p.batch&&p.batches)parts.push('第 '+p.batch+' / '+p.batches+' 批');
-  if(s.phase==='collect'&&p.checked_sources!=null)parts.push('已核对 '+p.checked_sources+(p.selected_sources?' / '+p.selected_sources:'')+' 篇');
+  if(p.relocated)parts.push('同篇补查 '+p.relocated+' 条原文');
+  if(p.checking==='repair')parts.push('缩小缺少支持的论断');
+  if(s.phase==='language'&&p.checking)parts.push(({vote:'检查规则并逐段审查',edit:'局部修订',verify:'独立核查修改',rescan:'复审修改后的正文',relations:'复核文献之间的联系和具体措辞',rulings:'核查工况、符号和比较依据',clauses:'分开复核段尾前提与结论'})[p.checking]||'核对中');
+  if(['collect','hydrate'].includes(s.phase)&&p.checked_sources!=null)parts.push('已处理 '+p.checked_sources+(p.selected_sources?' / '+p.selected_sources:'')+' 篇');
   if(s.pool_count!=null)parts.push('证据池 '+s.pool_count+' 篇');
   if(p.completed_chapters)parts.push('已写 '+p.completed_chapters+' 章');
   return parts.join(' · ');
@@ -39,8 +48,9 @@ function statusRow(s){
     const line=el('div','rv-progress-line');
     line.append(el('span','spinner'),el('strong','',phaseNames[s.phase]||'正在处理'));
     box.append(line,el('div','rv-hint',progressText(s)||'后台会保存进度，可以离开此页。'));
-    const stages=[['检索',['terms','collect','discover','interpret']],['目录',['outline','outline_review']],
-      ['写作',['chapter','notes','write','compress','repair_units','audit','audit_reduce']],['复核',['coherence','finish']]];
+    const stages=[['检索',['terms','collect','retrieve','hydrate','discover','interpret']],['目录',['outline','outline_review','reframe']],
+      ['写作',['chapter','chapter_plan','notes','write','compress','repair_units','audit','audit_reduce']],
+      ['复核',['coherence','claim_prepare','claim_check','claim_language','language','edit_audit','reaudit','reaudit_done','finish']]];
     const at=stages.findIndex(([,steps])=>steps.includes(s.phase));
     const track=el('ol','rv-stage-track');
     stages.forEach(([label],i)=>track.append(el('li',i<at?'done':i===at?'current':'',label)));
@@ -48,7 +58,25 @@ function statusRow(s){
   }else if(['failed','paused','waiting_user'].includes(state)){
     box.append(el('strong','',(phaseNames[s.phase]||'处理任务')+' · '+statusName(s)),el('p','rv-hint',progressText(s)));
   }
+  if(s.progress?.batches&&['queued','running','failed','paused','waiting_user'].includes(state)){
+    const batch=s.progress,bar=el('progress','rv-batch-progress');
+    const completed=Math.max(0,Math.min(batch.batches,batch.completed_batches??batch.batch-1));
+    bar.max=batch.batches;bar.value=completed;
+    bar.setAttribute('aria-label','当前阶段已完成批次');
+    bar.setAttribute('aria-valuetext',completed+' / '+batch.batches);
+    box.append(bar,el('small','rv-hint','已完成 '+completed+' / '+batch.batches+' 批 · '+Math.floor(100*completed/batch.batches)+'%'));
+  }
   if(s.error&&state!=='cancelled')box.append(el('p','rv-warning',friendlyError(s.error)));
+  const style=s.review_status;
+  if(style&&s.phase==='delivered'){
+    const counts=style.complete?'文风审查已覆盖 '+style.reviewed+' / '+style.total+' 段':
+      style.status==='stale'?'正文或规则已变化，旧文风报告未沿用':'本稿尚未完成逐段文风审查';
+    const held=list(s.language_audit?.remaining).filter(f=>f.hold).length;
+    const note=style.complete?(held?'，待核对 '+Math.max(0,style.pending-held)+' 处，意见待定 '+held+' 处（保留原文）':
+      style.pending?'，待核对 '+style.pending+' 处':'，没有待处理的语言提示')+
+      (style.uncertain?'，判断依据不足 '+style.uncertain+' 段':''):'，可在“审查与编辑”中复审';
+    box.append(el('p','rv-hint',counts+note+'。'+(style.complete&&style.ruled?'专项核查已给出 '+style.ruled+' 项取舍。':'')));
+  }
   if(s.citation_capacity!=null&&s.citation_capacity<s.minimum&&state!=='cancelled'&&s.phase!=='insufficient'){
     box.append(el('p','rv-warning','当前证据最多支持 '+s.citation_capacity+' 篇独立文献，距目标还差 '+(s.minimum-s.citation_capacity)+' 篇。可调整范围另建综述，或在当前范围内继续写草稿。'));
   }
@@ -71,6 +99,8 @@ function requirements(s,again){
   const fields=[['研究问题',s.question],['证据来源',s.legacy?'历史综述选文':s.evidence_trace_id?'深度追查证据包':s.fixed?'已选文献':'本地文献库'],
     ['正文篇幅',count(s.min_chars)+'–'+count(s.max_chars)+' 字'],['引用要求','至少实际引用 '+s.minimum+' 篇'],
     ['正文语言',s.language==='en'?'英语':'中文'],['纳入范围',list(s.scope_in).join('、')],['排除范围',list(s.scope_out).join('、')]];
+  const intent=s.options?.guide;
+  if(intent)fields.push(['主旨',intent.thesis],...list(intent.answers).map(x=>[x.focus,x.choice]));
   for(const [name,value] of fields)if(value)dl.append(el('dt','',name),el('dd','',value));
   section.append(dl,button('用这些要求新建综述',again));
   if(s.fixed&&!s.reading_ids?.length&&!s.evidence_trace_id)section.append(el('p','rv-hint','历史选文版本只用于原任务，新建时请重新选择证据来源。'));
@@ -215,11 +245,14 @@ export class DualReviewWorkspace{
         this.newReview(previous);return;
       }
       const input={...previous,source:trace?.id||'selection',selected:selection||[]};
+      input.options={...previous.options,set_id:null,directions:[],context_id:trace?.context_id||null};
       if(trace)Object.assign(input,{question:trace.question,evidence_trace_id:trace.id});
       if(selection&&(!previous.minimum||previous.defaultMinimum))input.minimum=Math.min(this.defaults?.target_papers||10,selection.length);
       this.newReview(input);return;
     }
     if(requested==='new'){this.newReview();return;}
+    const last=recalled(recentKey);
+    if(!requested&&!recalled(formKey)?.question&&last&&this.sessions.some(s=>s.id===last))return this.open(last);
     const latest=this.sessions.find(s=>active(s)||editable(s))||this.sessions.find(s=>s.execution_status!=='cancelled');
     if(latest&&!recalled(formKey)?.question&&!restore)await this.open(latest.id);
     else this.newReview();
@@ -297,6 +330,7 @@ export class DualReviewWorkspace{
       const previous=this.session;
       if(this.warning)this.warning.hidden=true;
       if(polling&&(next.unchanged||previous?.updated_at&&next.updated_at===previous.updated_at&&next.execution_status===previous.execution_status))return;
+      remember(recentKey,next.id);
       this.session=next;
       const existing=this.sessions.find(row=>row.id===id);
       if(existing)Object.assign(existing,next);
@@ -318,7 +352,7 @@ export class DualReviewWorkspace{
     const ticket=this.seq;
     try{
       await readerAPI(reviewUrl(s.id)+'/'+op,{method:'POST',body:{revision:s.revision,...fields}});
-      if(['confirm','save-outline','refresh-outline'].includes(op))remember(draftKey(s),null);
+      if(['confirm','save-outline','refresh-outline','reframe'].includes(op))remember(draftKey(s),null);
       if(this.seq!==ticket)return;
       if(op==='save-outline')notice('已保存目录，可稍后继续编辑。');
       if(op==='confirm'||op==='refresh-outline'){this.tab=null;this.userTab=null;window.scrollTo(0,0);}
@@ -349,7 +383,10 @@ export class DualReviewWorkspace{
     if(s.updated_at)info.append(el('time','','更新于 '+dateLabel(s.updated_at,true)));
     const limited=s.citation_capacity!=null&&s.citation_capacity<s.minimum;
     if(completed){
-      const draft=s.execution_status==='draft';
+      const draft=s.execution_status==='draft'||s.integrity_issues?.length>0;
+      if(s.integrity_issues?.length)info.append(el('span','ux-error',s.integrity_issues.length+' 处正文完整性问题 · 仅草稿'));
+      if(draft&&s.execution_status!=='draft')s={...s,execution_status:'draft'};
+      actions.append(button('用于申报书',()=>go('proposals',{review_id:s.id,context_id:s.context_id,question:s.question})));
       if(draft&&s.can_revise!==false&&(!limited||s.warnings?.some(w=>!w.includes('实际引用'))))
         actions.append(button('修订未达标章节',()=>this.send(s,'revise'),'button primary'));
       const word=button(draft?'导出 Word 草稿':'导出 Word',async()=>{
@@ -391,9 +428,12 @@ export class DualReviewWorkspace{
     const tabs=[];
     if(editable(s))tabs.push(['edit','编辑目录']);
     if(s.drafts?.length)tabs.push(['article','正文']);
+    if(s.claim_report?.checked)tabs.push(['claims','逐句核对',s.claim_report.checked]);
     if(s.outline&&!editable(s))tabs.push(['outline','目录']);
     if(refs.size)tabs.push(['cited','实际引用',refs.size]);
     if(s.sources?.length)tabs.push(['pool','证据池',s.sources.length]);
+    if(s.coverage||s.context_id)tabs.push(['plan','方向与论证']);
+    if(completed)tabs.push(['language','审查与编辑']);
     tabs.push(['settings','写作要求']);
     const nav=el('nav','rv-tabs');nav.setAttribute('aria-label','综述内容');
     const nodes=new Map();
@@ -401,14 +441,17 @@ export class DualReviewWorkspace{
     if(!same){
       this.section=el('div','rv-content');this.sessionPaneId=s.id;
     }
-    const show=key=>{
+    const show=(key,pos=null)=>{
       this.tab=key;
       for(const [name,node] of nodes)node.setAttribute('aria-current',String(key===name));
       this.observer?.disconnect();
       if(key==='article'){
         const doc=renderArticle(s,refs);this.section.replaceChildren(doc.article);
         this.observer=doc.observe();
-      }else if(key==='outline')this.section.replaceChildren(sealedOutline(s));
+      }else if(key==='claims')this.section.replaceChildren(renderClaims(s,refs,completed?at=>{this.userTab='language';show('language',at);}:null));
+      else if(key==='language')this.section.replaceChildren(writingPanel(s,false,()=>this.load(s.id),pos));
+      else if(key==='plan')this.section.replaceChildren(planView(s));
+      else if(key==='outline')this.section.replaceChildren(sealedOutline(s));
       else if(key==='edit')this.section.replaceChildren(outlineEditor(s,(op,fields)=>this.send(s,op,fields)));
       else if(key==='settings')this.section.replaceChildren(requirements(s,again));
       else this.section.replaceChildren(renderSources(s,refs,key==='pool'));

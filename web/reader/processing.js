@@ -1,10 +1,11 @@
 import {api, readerAPI} from './api.js';
 import {$, el, empty, list, enc, notice, action, title, paperMeta, statusTag, remember, recalled, safeURL} from './ui.js';
 import {ProcessingMonitor,processingIssue} from './processing_monitor.js?v=20261212-audit';
-import {bulkSelection,previewPapers,retryOwners,groups,PROCESS_GROUP_SIZE} from './processing_selection.js?v=20261212';
+import {bulkSelection,previewPapers,retryOwners,groups,PROCESS_GROUP_SIZE} from './processing_selection.js?v=zotero';
+import {ProcessingZotero} from './processing_zotero.js';
 
 export class ProcessingWorkspace {
-  constructor({openReading, openGraph, onReady}) {
+  constructor({openReading, openGraph, onReady, onZotero, onImported}) {
     this.openReading = openReading; this.openGraph = openGraph; this.onReady = onReady;
     this.selected = new Set(); this.papers = []; this.knownPapers=new Map(); this.batches = []; this.token = 0;
     this.pendingImports = list(recalled('pending-imports', []));
@@ -30,8 +31,16 @@ export class ProcessingWorkspace {
         const updated=await readerAPI('/batches/'+enc(id)+'/'+operation,{method:'POST'});
         this.batchVersion++;this.batches=this.batches.map(b=>b.id===id?updated:b);this.monitor.receive(this.batches);return updated;
       }});
+    this.zotero = new ProcessingZotero({
+      onSearch: onZotero,
+      onSelect: sourceID => this.selectBulk('zotero', {sourceID}),
+      onImport: () => { onImported?.(); return this.load(); },
+    });
+    $('processing-monitor').before(this.zotero.root);
     const resolutions = el('section','page-card'); resolutions.id = 'import-resolutions'; libraryCard.after(resolutions); this.renderImports();
   }
+  checkZotero() { return this.zotero.check(); }
+  showZotero() { this.zotero.root.scrollIntoView({block:'start'}); }
   async load(more = false) {
     const token = ++this.token;
     this.loadController?.abort();this.loadController=new AbortController();
@@ -96,7 +105,11 @@ export class ProcessingWorkspace {
     this.selecting=mode;const previousInfo=this.selectionInfo;
     const library=$('library-papers').closest('details');
     if(library)library.open=true;
-    this.selectionInfo=mode==='graph'?'正在核对图谱文献…':mode==='latest'?'正在读取最新扩充的新增成功清单…':'正在跨页读取全库待处理文献…';this.render();
+    const progress = {
+      graph:'正在核对图谱文献…', latest:'正在读取最新扩充的新增成功清单…',
+      zotero:'正在核对已关联的 Zotero 文献…', all:'正在跨页读取全库待处理文献…',
+    };
+    this.selectionInfo=progress[mode];this.render();
     try{
       const {source,papers}=await bulkSelection(readerAPI,mode,current,message=>{this.selectionInfo=message;this.selectionControls();});
       const ids=papers.map(p=>p.id||p.paper_id);
@@ -104,7 +117,7 @@ export class ProcessingWorkspace {
       this.monitor.rememberPapers(papers);
       $('reprocess').checked=false;this.selected=new Set(ids);this.pruneSelection();
       this.onlySelected=this.selected.size>0;
-      const scope=mode==='graph'?'当前图谱':current?'本次扩充新增':'最新扩充新增';
+      const scope=mode==='zotero'?'当前 Zotero 库':mode==='graph'?'当前图谱':current?'本次扩充新增':'最新扩充新增';
       this.selectionInfo=source?`${scope} ${source.ids.length} 篇 · ${source.title.slice(0,55)}。已跳过已完成、处理中及无有效 PDF 的论文。`:'已选全库有 PDF 的待处理及需重试论文，包含其他页。';
       notice(`已跨页选中 ${this.selected.size} 篇${this.selected.size?'，点击“处理所选”开始。':'，当前范围没有可提交的文献。'}`);
     }catch(error){this.selectionInfo=previousInfo;throw error;}
@@ -114,6 +127,7 @@ export class ProcessingWorkspace {
   placeholder(text) { const row = el('tr'), cell = el('td'); cell.colSpan = 6; cell.append(empty(text)); row.append(cell); return row; }
   selectionControls() {
     const busy=!!this.selecting||this.submitting;
+    this.zotero.setSelectionBusy(busy);
     if(!this.selected.size)this.onlySelected=false;
     this.showSelected.disabled=busy||!this.selected.size;
     this.showSelected.setAttribute('aria-pressed',String(!!this.onlySelected));
@@ -141,7 +155,7 @@ export class ProcessingWorkspace {
     if(!this.onlySelected&&(this.countPending||this.total==null))$('library-count').textContent=`已显示 ${rows.length} 篇，${this.countPending?'正在统计…':'总数暂不可用'}`;
     $('library-more').hidden = this.onlySelected||(!this.countPending&&this.total!=null&&this.papers.length>=this.total);
     const root = $('library-papers'); root.replaceChildren();
-    if (!rows.length) root.append(this.placeholder('当前筛选没有文献。可以导入本地 PDF。'));
+    if (!rows.length) root.append(this.placeholder('当前筛选没有文献。可调整 PDF 和处理状态筛选，或从上方导入 Zotero 文献、本地 PDF。'));
     rows.forEach(paper => {
       const paperID = paper.id || paper.paper_id, row = el('tr'), checkCell = el('td'), check = el('input'); check.type = 'checkbox';check.disabled=!!this.selecting||this.submitting||!this.canProcess(paper); check.checked = this.canProcess(paper)&&this.selected.has(paperID); check.setAttribute('aria-label', '选择 ' + title(paper));if(check.disabled)check.title=this.selectionReason(paper);
       check.onchange = () => {
@@ -157,7 +171,11 @@ export class ProcessingWorkspace {
       const pdfCell=el('td'),pdfState=paper.pdf_status||(this.hasPDF(paper)?'available':paper.download?.status==='unverified'?'unverified':'missing');
       pdfCell.append(el('span','tag '+(pdfState==='available'?'ready':'attention'),{available:'PDF 可用',unverified:'待核验 / 选主文',missing:'无可用 PDF'}[pdfState]||'无可用 PDF'));
       if(this.hasPDF(paper)&&paper.download?.pdf_url&&safeURL(paper.download.pdf_url)){const pdf=el('a','text-button','打开 PDF ↗');pdf.href=safeURL(paper.download.pdf_url);pdf.target='_blank';pdf.rel='noopener';actions.append(pdf);}
-      else if(!this.hasPDF(paper))pdfCell.append(el('p','help',pdfState==='unverified'?'核验并选定主文后才能处理':'只有文献信息，尚无可处理正文'));
+      else if(!this.hasPDF(paper)){
+        pdfCell.append(el('p','help',pdfState==='unverified'?'核验并选定主文后才能处理':'只有文献信息，尚无可处理正文'));
+        const manage=el('a','text-button','管理正文 ↗');
+        manage.href='/library?paper_id='+enc(paperID);manage.target='_blank';manage.rel='noopener';actions.append(manage);
+      }
       if (paper.latest_reading_id) { const read = el('button', 'text-button', '阅读 ↗'); read.onclick = () => action(read, () => this.openReading(paper.latest_reading_id)); actions.append(read); }
       const graph = el('button', 'text-button', '文献图'); graph.onclick = () => action(graph, () => this.openGraph(paperID)); actions.append(graph);
       row.append(checkCell, titleCell, el('td', 'muted', paper.year || '—'),pdfCell, stateCell, actions); root.append(row);
@@ -240,7 +258,16 @@ export class ProcessingWorkspace {
     if(imported.identity_status!=='verified'||!['success','imported','cached'].includes(imported.status))throw Error('PDF 未通过论文身份与完整性核验，未加入处理选择。');
     this.selected.add(paperID); this.pendingImports = this.pendingImports.filter(value=>value!==item); this.renderImports(); await this.load(); notice(item.filename + (this.selected.has(paperID)?' 已导入并加入处理选择。':' 已导入；已有处理结果或任务，已跳过选择。'));
   }
+  async inspectBatch(id) {
+    const batch=await readerAPI('/batches/'+enc(id));
+    if($('view-processing').hidden||batch.id!==id)return;
+    this.batchVersion++;
+    this.batches=[batch,...this.batches.filter(x=>x.id!==id)];
+    this.monitor.expanded.add(id);this.renderBatches();this.monitor.choose(batch);
+    $('batch-list').scrollIntoView({block:'start'});
+  }
   async poll() {
+    this.zotero.poll();
     if(this.pollBusy)return;this.pollBusy=true;
     const version=this.batchVersion;
     try{

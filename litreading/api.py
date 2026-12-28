@@ -96,7 +96,18 @@ def mount_reading_api(app: FastAPI, lab) -> None:
 
     @router.get("/readings/{rid}")
     def reading(rid: str):
-        return lab.reading.get(rid)
+        record=lab.reading.get(rid)
+        # A direct page link can open before the knowledge cards arrive.
+        # Supply enough metadata for the heading and the recent-paper switcher.
+        if record.get("paper_id") and not (record.get("paper") or record.get("metadata")):
+            try:
+                source=lab.paper(record["paper_id"])
+            except KeyError:
+                return record
+            meta={key:source[key] for key in ("id","title","authors","year","venue","doi") if source.get(key)}
+            if meta.get("title"):
+                return {**record,"paper":meta}
+        return record
 
     @router.post("/readings/{rid}/rebuild")
     def rebuild(rid: str):

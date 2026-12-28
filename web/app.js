@@ -21,12 +21,48 @@ const state = {
 const browserState={status:'disconnected',timer:null,pollUntil:0,busy:false,requestToken:0,error:''};
 const browserLabels={disabled:'未启用',disconnected:'未连接',connecting:'连接中',connected:'已连接',unavailable:'暂不可用',configuration_required:'需检查配置'};
 const elapsedLabel=value=>value!=null&&Number.isFinite(Number(value))&&Number(value)>=0?'耗时 '+formatNumber(Number(value)/1000)+' 秒':'';
+const browserChoice=$('browser-choice');
+function setBrowserOptions(options) {
+ const choices=options.browsers.filter(browser=>browser.available);
+ const previous=browserChoice.value;
+ browserChoice.replaceChildren();
+ for(const {id,label} of choices){
+  const option=el('option','',label);
+  option.value=id;
+  browserChoice.append(option);
+ }
+ browserChoice.hidden=!choices.length;
+ browserChoice.value=choices.some(b=>b.id===previous)?previous:options.selected||choices[0]?.id||'';
+ browserState.setupIssue=!options.node_available?'连接校园浏览器需要安装 Node.js，安装后重启文献库。':
+  !choices.length?'未发现可连接的浏览器，请安装 Edge、Chrome 或其他支持的 Chromium 浏览器。':'';
+}
 function renderBrowserStatus(){
- $('browser-status').textContent=browserLabels[browserState.status]||'状态未知';
- const messages={disabled:'校园浏览器通道尚未启用。',disconnected:'点击连接，复用 Edge 中的校园访问会话；连接前不会打开登录页面。',connecting:'正在建立连接，尚未打开登录页面。如果 Edge 显示授权提示，请点击“允许”；最多等待 180 秒。',connected:'连接已建立，可复用当前会话下载多篇论文。',unavailable:'暂时无法连接浏览器，可刷新状态或重新连接。'};
- const errors={browser_connection_timeout:'180 秒内未建立浏览器连接，尚未打开登录页面。请重新连接。',browser_connection_failed:'浏览器连接失败，尚未打开登录页面。请检查 Edge 后重新连接。',browser_disconnected:'浏览器连接已断开，请重新连接。',browser_endpoint_file_unavailable:'无法读取 Edge 当前连接地址，请先打开 Edge 并检查连接设置。',browser_endpoint_file_invalid:'Edge 当前连接地址与配置不匹配，请检查校园浏览器配置。'};
- $('browser-message').textContent=errors[browserState.error]||browserState.error||messages[browserState.status]||'请刷新连接状态。';
- $('browser-connect').disabled=browserState.busy||['disabled','connecting','connected'].includes(browserState.status);
+ const status=browserState.status==='disabled'&&browserChoice.value?'disconnected':browserState.status;
+ const active=['connecting','connected'].includes(status);
+ $('browser-status').textContent=browserLabels[status]||'状态未知';
+ const name=browserChoice.selectedOptions[0]?.textContent||'浏览器';
+ const messages={
+  disabled:'校园浏览器通道尚未启用。',
+  disconnected:browserChoice.value&&browserChoice.value!=='configured'?'连接将打开专用窗口，请在该窗口登录学校或出版平台。':'点击连接，复用已配置的校园访问会话。',
+  connecting:'正在连接 '+name+'。如出现授权提示，请确认是否允许连接。',
+  connected:'已连接 '+name+'，可使用该窗口的登录状态下载论文。',
+  unavailable:'暂时无法连接浏览器，可刷新状态或重新连接。'
+ };
+ const errors={
+  browser_connection_timeout:'连接超时，请重新连接。',
+  browser_connection_failed:'浏览器连接失败，请检查浏览器后重新连接。',
+  browser_disconnected:'浏览器已断开，请重新连接。',
+  browser_endpoint_file_unavailable:'无法读取当前连接地址，请打开已配置的浏览器或选择专用窗口。',
+  browser_endpoint_file_invalid:'连接地址与配置不匹配，请检查校园浏览器配置。',
+  browser_busy:'另一个连接正在使用，请稍后刷新。',
+  browser_launch_failed:'无法启动所选浏览器，请检查安装或换一个浏览器。',
+  browser_launch_timeout:'浏览器启动超时，请重试或换一个浏览器。',
+  browser_not_installed:'所选浏览器已不可用，请刷新状态。',
+  node_runtime_not_found:'请安装 Node.js 并重启文献库。'
+ };
+ $('browser-message').textContent=browserState.setupIssue||errors[browserState.error]||browserState.error||messages[status]||'请刷新连接状态。';
+ browserChoice.disabled=browserState.busy||active;
+ $('browser-connect').disabled=browserState.busy||active||status==='disabled'||!!browserState.setupIssue;
  $('browser-disconnect').disabled=browserState.busy||!['connecting','connected'].includes(browserState.status);
  $('browser-refresh').disabled=browserState.busy;
 }
@@ -34,20 +70,35 @@ function scheduleBrowserPoll(){
  clearTimeout(browserState.timer);
  if(browserState.status!=='connecting'){browserState.pollUntil=0;return;}
  if(!browserState.pollUntil)browserState.pollUntil=Date.now()+180000;
- if(Date.now()>=browserState.pollUntil){$('browser-message').textContent='已等待 180 秒。请在 Edge 确认连接后点击“刷新状态”。';return;}
+ if(Date.now()>=browserState.pollUntil){$('browser-message').textContent='已等待 180 秒。请在浏览器确认连接后点击“刷新状态”。';return;}
  browserState.timer=setTimeout(()=>loadBrowserStatus(),Math.min(2000,browserState.pollUntil-Date.now()));
 }
 async function loadBrowserStatus(restart=false){
  if(restart)browserState.pollUntil=0;
  const token=++browserState.requestToken;
- try{const result=await api('/browser/status',{timeout:10000});if(token!==browserState.requestToken)return;Object.assign(browserState,{status:result.status,error:result.error||''});renderBrowserStatus();scheduleBrowserPoll();}
+ try{
+  const [result,options]=await Promise.all([
+   api('/browser/status',{timeout:15000}),
+   restart?api('/browser/options',{timeout:10000}).catch(()=>null):null
+  ]);
+  if(token!==browserState.requestToken)return;
+  if(Array.isArray(options?.browsers))setBrowserOptions(options);
+  if(result.browser&&['connecting','connected'].includes(result.status))browserChoice.value=result.browser;
+  Object.assign(browserState,{status:result.status,error:result.error||''});
+  renderBrowserStatus();
+  scheduleBrowserPoll();
+ }
  catch(error){if(token!==browserState.requestToken)return;clearTimeout(browserState.timer);Object.assign(browserState,{status:'unavailable',error:'连接状态读取失败：'+error.message});renderBrowserStatus();}
 }
 async function browserAction(action){
  if(browserState.busy)return;
  ++browserState.requestToken;clearTimeout(browserState.timer);browserState.busy=true;browserState.error='';browserState.pollUntil=0;
  if(action==='connect')browserState.status='connecting';renderBrowserStatus();
- try{const result=await api('/browser/'+action,{method:'POST',timeout:15000});Object.assign(browserState,{status:result.status,error:result.error||''});}
+ try{
+  const body=action==='connect'&&browserChoice.value?{browser:browserChoice.value}:undefined;
+  const result=await api('/browser/'+action,{method:'POST',body,timeout:25000});
+  Object.assign(browserState,{status:result.status,error:result.error||''});
+ }
  catch(error){Object.assign(browserState,{status:'unavailable',error:error.message});}
  finally{browserState.busy=false;renderBrowserStatus();scheduleBrowserPoll();}
 }
@@ -78,6 +129,23 @@ function normalGraph(data){const graph=data.graph||data;graph.nodes=list(graph.n
 
 const pdfLabels={downloaded:'已下载',not_downloaded:'未下载',queued:'排队中',downloading:'下载中',waiting_user:'待登录 / 验证',paused:'已暂停',failed:'下载失败',unverified:'待核验',missing:'文件失效'};
 const downloadErrors={library_no_permission:'学校未购买 / 无全文权限，已跳过',source_access_blocked:'下载来源暂不可用，未取得可核验正文',no_verified_pdf_available:'未取得可核验的 PDF',non_public_destination:'网络地址检查未通过',timeout:'请求超时'};
+Object.assign(downloadErrors,{no_verified_pdf_after_fallback:'文献无效（仅本轮），两条路径均未取得可核验的正文，已跳过',not_found:'未找到全文',tls_error:'来源证书校验失败',network_error:'网络请求失败',captcha:'来源需要人工验证',title_not_unique:'题名无法唯一对应 DOI'});
+Object.assign(downloadErrors,{
+  doi_required_for_verified_download:'缺少 DOI，若有机构库来源可重试下载',
+  repository_record_mismatch:'机构库记录与目标文献不一致',
+  repository_metadata_incomplete:'机构库缺少核验所需的题录信息',
+  repository_author_mismatch:'未核实第一作者',
+  repository_year_mismatch:'未核实论文年份',
+  repository_thesis_unverified:'未核实学位论文声明',
+  repository_doi_conflict:'题录与来源的 DOI 信息冲突',
+  repository_http_error:'机构库未返回正文，请稍后重试',
+  repository_pdf_not_listed:'此页未列出可识别的 PDF',
+  repository_multiple_files:'来源列出多份 PDF，请核对正文版本',
+  repository_page_too_large:'来源页面超出读取限制',
+  partial_download:'文件未接收完整，请重试',
+  suspicious_pdf:'疑似预览或补充材料',
+  title_mismatch:'论文题名未通过核验'
+});
 const downloadErrorLabel=value=>downloadErrors[value]||text(value);
 function pdfLabel(download){return download.error==='library_no_permission'?downloadErrorLabel(download.error):(pdfLabels[download.status]||download.status||'未下载');}
 function canResumeDownload(download){return download.error!=='library_no_permission'&&download.job_id&&(download.resume_allowed??['waiting_user','paused'].includes(download.status));}
@@ -293,12 +361,12 @@ function renderPaper(paper){
  const d=pdfState(paper),downloadStatus=el('p','paper-download-state pdf-state '+d.status,'正文 PDF · '+pdfLabel(d));if(d.error&&d.error!=='library_no_permission')downloadStatus.append(el('span','download-error',' · '+downloadErrorLabel(d.error)));container.append(downloadStatus);
  const actions=el('div','paper-actions');if(d.pdf_url){actions.append(link('打开 PDF ↗',d.pdf_url,'button primary'));}else if(canResumeDownload(d)){const resume=el('button','button primary','继续原下载');resume.addEventListener('click',()=>withButton(resume,'继续中…',()=>resumeDownload(d.job_id)));actions.append(resume);}else{const download=el('button','button primary',['queued','downloading'].includes(d.status)?pdfLabels[d.status]:'下载 PDF');download.disabled=['queued','downloading'].includes(d.status);download.addEventListener('click',()=>withButton(download,'提交中…',()=>downloadPapers([paper.id])));actions.append(download);}const expand=el('button','button secondary','从此篇扩展');expand.addEventListener('click',()=>withButton(expand,'提交中…',()=>expandGraph(paper.id)));actions.append(expand);container.append(actions);
  if(canQueue(paper)){const add=el('button','text-button add-download-selection',state.downloadSelection.has(paper.id)?'从下载清单移除':'加入下载清单');add.addEventListener('click',()=>toggleDownloadSelection(paper.id,!state.downloadSelection.has(paper.id)));container.append(add);}
- if(canResumeDownload(d))container.append(el('p','help','在 Edge 完成连接、登录或页面验证后，点击“继续原下载”。'));
- if(d.pdf_url)container.append(el('p','files-list',[d.provider,d.pages?d.pages+' 页':null,elapsedLabel(d.elapsed_ms)].filter(Boolean).join(' · ')));
+ if(canResumeDownload(d))container.append(el('p','help','在已连接的浏览器完成登录或页面验证后，点击“继续原下载”。'));
+ if(d.pdf_url)container.append(el('p','files-list',[d.provider==='repository'?'机构库公开全文':d.provider,d.pages?d.pages+' 页':null,elapsedLabel(d.elapsed_ms)].filter(Boolean).join(' · ')));
  const relations=state.graph.edges.filter(edge=>edge.source===paper.id||edge.target===paper.id);if(relations.length){const details=el('details','edge-records');details.append(el('summary','','关系证据 · '+relations.length+' 条'));for(const edge of relations.slice(0,30)){const source=paperByID(edge.source),target=paperByID(edge.target),row=el('div','edge-record');row.append(el('p','',(source?.title||edge.source)+(edge.kind==='similarity'?' ↔ ':' → ')+(target?.title||edge.target)),el('p','','来源：'+text(edge.provider||'未标注')+' · '+text(edge.method||edge.kind||'citation')));if(edge.evidence)row.append(el('p','','证据：'+text(edge.evidence)));details.append(row);}if(relations.length>30)details.append(el('p','','此处显示前 30 条，其余关系可在导出文件中查看。'));container.append(details);}
 }
 async function createFromPaper(paper){if(!paper?.id)throw new Error('返回的文献尚无可用 ID，请选择已识别的候选记录。');const data=await api('/graphs',{method:'POST',body:{paper_id:paper.id,topic:$('topic').value.trim()}}),graph=data.graph||data;await loadGraphs();await loadGraph(graph.id||graph.graph_id);$('resolve-status').textContent='已保存种子文献。点击“扩展 / 继续检索”构建双向引用网络。';$('resolve-candidates').replaceChildren();$('resolve-candidates').hidden=true;notice('文献图已建立。可以调整探索层数与预算，然后开始扩展。');}
-async function handleResolve(result){const candidates=list(result.candidates),ambiguous=['ambiguous','needs_selection','multiple','candidates'].includes(result.status),warnings=list(result.warnings).map(text).join('；');if(result.paper?.id&&!ambiguous){await createFromPaper(result.paper);if(warnings)notice(warnings);return;}if(candidates.length){$('resolve-status').textContent='找到多个候选，请核对标题与作者后选择。'+(warnings?' '+warnings:'');const container=$('resolve-candidates');container.replaceChildren();container.hidden=false;for(const candidate of candidates){const paper=candidate.paper||candidate,button=el('button','candidate-option');button.type='button';button.append(el('strong','',paper.title||paper.doi||'候选文献'),el('small','',briefPaper(paper)));button.addEventListener('click',()=>withButton(button,'正在建立文献图…',()=>createFromPaper(paper)));container.append(button);}return;}throw new Error(warnings||result.message||'未能识别文献。请尝试 DOI、完整标题或包含 DOI 的 PDF。');}
+async function handleResolve(result){const candidates=list(result.candidates),ambiguous=['ambiguous','needs_selection','multiple','candidates'].includes(result.status),warnings=list(result.warnings).map(downloadErrorLabel).join('；');if(result.paper?.id&&!ambiguous){await createFromPaper(result.paper);if(warnings)notice(warnings);return;}if(candidates.length){$('resolve-status').textContent='找到多个候选，请核对标题与作者后选择。'+(warnings?' '+warnings:'');const container=$('resolve-candidates');container.replaceChildren();container.hidden=false;for(const candidate of candidates){const paper=candidate.paper||candidate,button=el('button','candidate-option');button.type='button';button.append(el('strong','',paper.title||paper.doi||'候选文献'),el('small','',briefPaper(paper)));button.addEventListener('click',()=>withButton(button,'正在建立文献图…',()=>createFromPaper(paper)));container.append(button);}return;}throw new Error(warnings||result.message||'未能识别文献。请尝试 DOI、完整标题或包含 DOI 的 PDF。');}
 function numericInput(id){const input=$(id);if(!input.value||!input.checkValidity()){input.reportValidity();throw new Error('请检查检索预算与深度设置。');}const value=Number(input.value);if(!Number.isFinite(value))throw new Error('检索参数必须为数字。');return value;}
 function currentSettings(){return {topic:$('topic').value.trim(),exclude:$('exclude').value.trim()};}
 function expansionBudget(){return {...currentSettings(),backward_depth:numericInput('backward-depth'),forward_depth:numericInput('forward-depth'),max_nodes:numericInput('max-nodes'),max_requests:numericInput('max-requests'),max_seconds:numericInput('max-seconds'),download_limit:numericInput('download-limit')};}
@@ -309,7 +377,7 @@ function renderJobs(){
  $('job-count').textContent=state.jobs.length;const container=$('jobs-list');container.replaceChildren();if(!state.jobs.length){container.append(el('div','jobs-empty','还没有任务。可从种子文献或选中节点开始扩展。'));return;}
  for(const job of state.jobs.slice(0,state.jobLimit)){
  const card=el('div','job'),top=el('div','job-topline'),kind=/download/i.test(job.kind||job.type||'')?'PDF 下载':'文献扩展';top.append(el('div','job-title',job.title||kind+' · '+String(job.id).slice(0,10)),el('span','job-status '+job.status,statusNames[job.status]||job.status));card.append(top);if(job.message||job.error)card.append(el('div','job-message',text(job.error||job.message)));if(job.result?.download_job_id)card.append(el('div','job-message','本轮自动下载已安排：'+job.result.download_job_id));
- const results=list(job.state?.results||job.result?.downloads||job.result?.results||job.result?.files),blocked=results.filter(r=>r.error!=='library_no_permission'&&['blocked','needs_login','needs_browser','needs_user_action','access_denied','auth_required','waiting_user','carsi_waiting_user','publisher_verification_waiting_user','authentication_required','publisher_blocked_waiting_user','sciencedirect_robot_check'].includes(r.status));if(['blocked','waiting_user'].includes(job.status)||blocked.length)card.append(el('div','job-message','请在 Edge 完成连接确认、机构登录或页面验证后，点击本任务“继续”。将从原任务继续，保留已完成结果。'));
+ const results=list(job.state?.results||job.result?.downloads||job.result?.results||job.result?.files),blocked=results.filter(r=>r.error!=='library_no_permission'&&['blocked','needs_login','needs_browser','needs_user_action','access_denied','auth_required','waiting_user','carsi_waiting_user','publisher_verification_waiting_user','authentication_required','publisher_blocked_waiting_user','sciencedirect_robot_check'].includes(r.status));if(['blocked','waiting_user'].includes(job.status)||blocked.length)card.append(el('div','job-message','请在已连接的浏览器完成机构登录或页面验证后，点击本任务“继续”。'));
  for(const result of results.slice(0,10)){const line=el('div','job-message'),label=result.title||result.filename||paperByID(result.paper_id)?.title||result.paper_id||'';line.append(document.createTextNode(label+' · '+(statusNames[result.status]||result.status||'已处理')));if(elapsedLabel(result.elapsed_ms))line.append(document.createTextNode(' · '+elapsedLabel(result.elapsed_ms)));if(result.message||result.reason||result.error){const reason=result.error==='library_no_permission'?result.error:(result.message||result.reason||result.error);line.append(document.createTextNode(' · '+downloadErrorLabel(reason)));}if(result.attempts?.length){const details=el('details','download-attempts');details.append(el('summary','','查看 '+result.attempts.length+' 次来源尝试'));for(const attempt of result.attempts)details.append(el('p','',text(attempt.provider)+' · '+(statusNames[attempt.status]||attempt.status||'')+(attempt.error?' · '+downloadErrorLabel(attempt.error):'')+(elapsedLabel(attempt.elapsed_ms)?' · '+elapsedLabel(attempt.elapsed_ms):'')));line.append(details);}const pdfURL=result.pdf_url||(paperByID(result.paper_id)?.download?.file_id===result.file_id?paperByID(result.paper_id)?.download?.pdf_url:null);if(pdfURL)line.append(document.createTextNode(' '),link('打开 PDF ↗',pdfURL));if(result.error!=='library_no_permission'&&result.next_action?.message)line.append(el('p','download-next-action',result.next_action.message));const url=result.next_action?.url||result.url||result.landing_url||result.source_url;if(url)line.append(document.createTextNode(' '),link('打开来源 ↗',url));card.append(line);}
  const progress=el('div','job-progress'),bar=el('span');bar.style.width=Math.max(0,Math.min(100,jobProgress(job)))+'%';progress.append(bar);card.append(progress);const controls=el('div','job-controls');
  function addControl(action,label){const button=el('button','text-button',label);button.addEventListener('click',()=>withButton(button,'处理中…',async()=>{await api('/jobs/'+enc(job.id)+'/'+action,{method:'POST'});await pollJobs();}));controls.append(button);}
@@ -435,7 +503,8 @@ $('browser-connect').addEventListener('click',()=>browserAction('connect'));
 $('browser-disconnect').addEventListener('click',()=>browserAction('disconnect'));
 $('browser-refresh').addEventListener('click',()=>loadBrowserStatus(true));
 window.addEventListener('pagehide',()=>clearTimeout(browserState.timer));
-loadBrowserStatus();
+browserChoice.onchange=()=>{browserState.error='';renderBrowserStatus();};
+loadBrowserStatus(true);
 const graphResize=()=>{
  if(!graphVisible())return;
  state.cy?.resize();

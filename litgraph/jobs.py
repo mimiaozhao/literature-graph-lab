@@ -276,19 +276,36 @@ class JobMixin:
             pid=ids[state["index"]];cached=self._cached_file(pid)
             previous=next((r for r in reversed(state["results"]) if r.get("paper_id")==pid),None)
             phase=state.setdefault("download_phases",{}).get(pid) or (previous or {}).get("resume_stage")
+            paper = None if cached else self.store.paper(pid)
+            recovered = None
+            if not cached and not phase and callable(getattr(type(self.downloader), "recover_staged", None)):
+                recovered = self.downloader.recover_staged(paper, self.root / "downloads",
+                                                           self._paper_records("files", pid))
+            if not cached and not phase and not recovered:
+                recovered = self._chapter_from_library(paper)
             if cached:
                 result={**cached,"status":"cached","attempts":[],"elapsed_ms":round((time.perf_counter()-started)*1000)}
+            elif recovered:
+                result = recovered
+            elif (getattr(self.downloader,'scihub_enabled',False) is True or
+                  getattr(self.downloader,'interruptible',False) is True):
+                result=self.downloader.download(paper,self.root/"downloads",
+                    phase="browser" if phase=="browser" else "auto",
+                    stop_requested=lambda:self.job(jid)["status"] in {"cancelled","pausing","paused"})
+                if result.get('status')=='interrupted':
+                    self._checkpoint(jid,state)
+                    return
             elif phase=="browser" and hasattr(self.downloader,"download_browser"):
-                result=self.downloader.download_browser(self.store.paper(pid),self.root/"downloads")
+                result=self.downloader.download_browser(paper,self.root/"downloads")
             else:
-                result=self.downloader.download(self.store.paper(pid),self.root/"downloads")
+                result=self.downloader.download(paper,self.root/"downloads")
             result.setdefault("elapsed_ms",round((time.perf_counter()-started)*1000))
             if result.get("error")=="library_no_permission" and result.get("status") not in SUCCESS:
                 result.update(status="unavailable",retryable=False,skipped=True)
                 result.pop("resume_stage",None);result.pop("next_action",None)
                 state["download_phases"].pop(pid,None)
             if result.get("resume_stage"):state["download_phases"][pid]=result["resume_stage"]
-            elif result.get("status") in SUCCESS:state["download_phases"].pop(pid,None)
+            elif result.get("status") in SUCCESS or result.get('round_invalid'):state["download_phases"].pop(pid,None)
             if previous:
                 result["attempts"]=previous.get("attempts",[])+result.get("attempts",[])
                 result["elapsed_ms"]+=previous.get("elapsed_ms",0)
@@ -307,6 +324,8 @@ class JobMixin:
                 self._checkpoint(jid,state,status="waiting_user",message=message,result={"results":state["results"]});return
             state["index"]+=1
             if not self._checkpoint(jid,state):return
-        skipped=sum(r.get("error")=="library_no_permission" for r in state["results"])
+        skipped=sum(r.get("error")=="library_no_permission" or bool(r.get("round_invalid")) for r in state["results"])
         message=f"下载批次结束，已跳过 {skipped} 篇无全文权限文献" if skipped else "下载批次结束，请查看逐篇状态"
+        if any(r.get('round_invalid') for r in state['results']):
+            message=f"下载批次结束，{skipped} 篇未取得有效正文，已跳过。可查看逐篇来源记录。"
         self._checkpoint(jid,state,status="completed",progress=100,message=message,result={"results":state["results"],"downloaded":sum(r.get("status") in SUCCESS for r in state["results"]),"skipped":skipped,"total":len(ids)})

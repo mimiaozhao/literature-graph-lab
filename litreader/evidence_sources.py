@@ -20,6 +20,9 @@ def unique(items):
 
 
 def literature_role(metadata):
+    from litgraph.books import work_kind
+    if work_kind(metadata) in {"book","chapter"}:
+        return "book"
     values=[]
     for key in ("type","itemType","work_type","document_type","publication_types","publicationTypes"):
         value=metadata.get(key)

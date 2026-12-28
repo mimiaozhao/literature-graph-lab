@@ -2,9 +2,9 @@
   "host": "127.0.0.1",
   "port": 8765,
   "institution": {
-    "name": "北京航空航天大学",
+    "name": "",
     "route": "campus_ip",
-    "entry_url": "https://sso.buaa.edu.cn/idp/shibboleth"
+    "entry_url": ""
   },
   "providers": {
     "semantic_scholar_api_key": "",
@@ -30,10 +30,10 @@
     "download_limit": 10
   },
   "reading": {
-    "python_executable": null,
+    "python_executable": ".venv/Scripts/python.exe",
     "dependency_path": null,
     "model_path": null,
-    "lexical_only": false,
+    "lexical_only": true,
     "worker_timeout_seconds": 900
   }
 }

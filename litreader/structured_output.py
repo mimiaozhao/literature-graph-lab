@@ -108,7 +108,7 @@ def screen_wire_schema(schema, inputs, stage):
                 quotes["items"] = {"type":"string", "enum":fields} if fields else {"type":"string"}
                 if not fields:
                     quotes["maxItems"] = 0
-                if "abstract" not in fields:
+                if "abstract" not in fields and not (stage == "expansion_screen" and candidate.get("catalog_only") is True and "title" in fields):
                     item["properties"]["classification"]["enum"] = (["uncertain", "irrelevant"] if stage == "expansion_screen"
                                                                        else ["needs_review", "excluded"])
             if stage in {'section_screen','candidate_screen'}:

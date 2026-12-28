@@ -1,13 +1,14 @@
 import {relevanceNote} from './relevance.js';
 import {api, readerAPI} from './api.js';
-import {$, el, empty, loading, list, enc, notice, action, title, paperMeta, snippet, evidenceButton, richContent, remember, recalled} from './ui.js';
-import {DocumentViewer} from './pdf.js?v=20261212';
+import {$, el, empty, loading, list, enc, notice, action, title, paperMeta, snippet, evidenceButton, richContent, remember, recalled} from './ui.js?v=20261218';
+import {DocumentViewer} from './pdf.js?v=1227';
+import {installReadingTools,collect} from './reading_tools.js?v=1227';
 
 export class ReadingWorkspace {
   constructor({navigate, openGraph}) {
     this.navigate = navigate; this.openGraph = openGraph; this.results = []; this.current = null; this.level = 'L0'; this.token = 0;
     this.openRequest = 0; this.traceRequest = 0;
-    this.pdf = new DocumentViewer((text, position) => this.translate(text, position));
+    this.pdf = new DocumentViewer((text, position) => this.selectPassage(text,position));
     this.initialTitle = $('document-title').textContent;
     this.initialMeta = $('document-meta').textContent;
     this.initialExplanation = [...$('explanation-content').childNodes];
@@ -17,7 +18,7 @@ export class ReadingWorkspace {
     $('search-form').onsubmit = event => { event.preventDefault(); action(null, () => this.search($('topic-query').value.trim())); };
     $('search-field').onchange=()=>{
       const hints={auto:'主题、题名或 DOI',title:'输入题名中的关键词',author:'输入姓名或姓氏',doi:'完整 DOI 或 DOI 链接',phrase:'按连续短语检索'};
-      $('topic-query').placeholder=hints[$('search-field').value];
+      $('topic-query').placeholder=hints[$('search-field').value]||'多个检索词用空格分开';
       if($('topic-query').value.trim() || this.query || this.pendingQuery)action(null,()=>this.search($('topic-query').value));
     };
     $('load-more-results').onclick = () => action($('load-more-results'), () => this.search(this.query, true));
@@ -37,15 +38,24 @@ export class ReadingWorkspace {
     $('evidence-close').onclick = () => $('evidence-dialog').close();
     $('evidence-dialog').addEventListener('click', event => { if (event.target === $('evidence-dialog')) $('evidence-dialog').close(); });
     this.setupPanes();
+    installReadingTools(this);
+    const saved=this.embedded?null:recalled('reader-query-v2');
+    if(saved){
+      $('topic-query').value=saved.q||'';
+      $('document-type').value=saved.filter||'';
+      $('search-field').value=saved.field||'auto';
+      this.operator.value=saved.operator||'all';this.directions=saved.directions||[];this.syncFilters();
+    }
     if($('document-type'))$('document-type').onchange=()=>action(null,()=>this.search($('topic-query').value));
   }
   async init() {
     const route = new URLSearchParams(location.search);
-    const results = await Promise.allSettled([this.search(''), this.restoreRoute(route, true)]);
+    const results = await Promise.allSettled([this.search($('topic-query').value), this.restoreRoute(route, true)]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
   }
   leave() {
+    this.pdf?.flush?.();this.pdf?.motion?.reset();
     ++this.openRequest; ++this.traceRequest;
     if ($('evidence-dialog').open) $('evidence-dialog').close();
     if (!$('translation-popup').hidden) $('translation-close').click();
@@ -72,7 +82,7 @@ export class ReadingWorkspace {
       return;
     }
     this.leave(); ++this.token; this.current = null;
-    this.pdf.clear(); this.syncSelection();
+    this.pdf.clear(); this.syncSelection();this.updateRecent?.();
     $('document-title').textContent = this.initialTitle;
     $('document-meta').textContent = this.initialMeta;
     $('paper-graph').disabled = true;
@@ -98,7 +108,9 @@ export class ReadingWorkspace {
     }
     try {
       const data = await readerAPI('/search', {method: 'POST', signal:this.searchController.signal,
-        body: {query,compact:true,...(field==='auto'?{}:{field}),...(filter?{document_type:filter}:{}),offset: more ? this.nextOffset : 0,limit:20}});
+        body: {query,compact:true,...(field==='auto'?{}:{field}),...(filter?{document_type:filter}:{}),
+               operator:this.operator?.hidden?'all':this.operator?.value||'all',directions:this.directions||[],
+               offset: more ? this.nextOffset : 0,limit:20}});
       if (token !== this.searchToken) return;
       if (!Array.isArray(data.results)) throw Error('检索结果不完整，请重新检索。');
       if(more && this.pageKey && this.pageKey!==data.page_key){
@@ -109,6 +121,7 @@ export class ReadingWorkspace {
       this.query = query;
       this.activeField=field;
       this.activeFilter=filter;
+      if(!this.embedded)remember('reader-query-v2',{q:query,filter,field,operator:this.operator?.value,directions:this.directions});
       this.searchMode=data.search_mode;
       const offset = more ? this.nextOffset : 0;
       this.results = more ? [...new Map([...this.results,...data.results].map(p=>[p.reading_id,p])).values()] : data.results;
@@ -143,9 +156,9 @@ export class ReadingWorkspace {
   renderResults(more = false) {
     const root = $('search-results'), scroll = more ? root.scrollTop : 0; root.replaceChildren();
     if (!this.results.length) {
-      if (this.query || $('document-type')?.value) {
+      if (this.query || $('document-type')?.value || this.directions?.length) {
         const reset=el('button','text-button','清空条件，查看全部');
-        reset.onclick=()=>action(reset,()=>{ $('topic-query').value=''; $('topic-query').placeholder='主题、题名或 DOI'; $('document-type').value=''; $('search-field').value='auto'; return this.search(''); });
+        reset.onclick=()=>action(reset,()=>{ $('topic-query').value=''; $('topic-query').placeholder='主题、题名或 DOI'; $('document-type').value=''; $('search-field').value='auto';this.directions=[];this.syncFilters();return this.search(''); });
         const reason=this.searchMode==='doi'?'没有匹配该 DOI 的已完成文献。请核对完整 DOI 或链接。':'当前条件下没有匹配的已完成文献。';
         root.append(empty(reason),reset);
         if(this.query && this.query.length<=1000){
@@ -192,7 +205,7 @@ export class ReadingWorkspace {
       const fileID=readingID.slice(4).split('@')[0];
       return this.openFileEvidence(fileID, match||{}, readingID);
     }
-    let result = this.results.find(item => item.reading_id === readingID);
+    let result = this.current?.reading_id===readingID ? this.current : this.results.find(item => item.reading_id === readingID);
     if (!result) {
       const reading = await api('/readings/' + enc(readingID)).catch(error=>{
         if (request === this.openRequest) throw error;
@@ -225,6 +238,8 @@ export class ReadingWorkspace {
     await this.pdf.load('file:'+fileID,'/api/v1/files/'+enc(fileID),match.page?match:null);
   }
   resetDocument() {
+    this.updateRecent?.();
+    this.resetPoint?.();
     this.cardNext = null; this.explanationError = null; this.openingPDF = null;
     if (!$('translation-popup').hidden) $('translation-close').click();
     $('evidence-location').textContent = '';
@@ -269,12 +284,12 @@ export class ReadingWorkspace {
     const token = ++this.token; this.current = result; this.layers = {}; this.cards = []; this.cardNext = null;
     this.setRoute(result.reading_id,result.paper_id,previous);
     this.resetDocument();
-    remember('current-reading', result.reading_id); $('paper-graph').disabled = !result.paper_id;
+    if(!this.embedded)remember('current-reading', result.reading_id); $('paper-graph').disabled = !result.paper_id;
     $('document-title').textContent = title(result.paper); $('document-meta').textContent = paperMeta(result.paper) || '已完成阅读包 · 可追溯原文';
     $('explanation-content').replaceChildren(loading('读取分层解读与知识卡…'));
     const routePage=Number(new URLSearchParams(location.search).get('pdf_page'));
     this.openingPDF = this.pdf.load(result.reading_id, result.pdf_url, match||(routePage>0?{page:routePage}:null));
-    if (match?.level) this.selectLevel(match.level);
+    this.selectLevel(match?.level||recalled('reading-level:'+result.reading_id,'L0'));
     await Promise.all([this.loadExplanation(result, token), this.openingPDF]);
     if (token !== this.token) return;
     this.openingPDF = null;
@@ -290,12 +305,22 @@ export class ReadingWorkspace {
     if (values[0].status === 'fulfilled') this.layers = values[0].value.levels || values[0].value.layers || {};
     if (values[1].status === 'fulfilled') {
       const data = values[1].value; this.cards = list(data.cards); this.cardNext = data.next_offset;
-      if (data.metadata?.title) $('document-title').textContent = data.metadata.title;
+      if (data.metadata?.title) {
+        result.paper={...(result.paper||{}),...data.metadata};
+        $('document-title').textContent = data.metadata.title;
+        this.updateRecent?.();
+      }
       if (data.metadata) $('document-meta').textContent = paperMeta(data.metadata) || $('document-meta').textContent;
     }
     this.renderExplanation();
   }
-  selectLevel(level) { this.level = level; document.querySelectorAll('[data-level]').forEach(button => { button.classList.toggle('active', button.dataset.level === level); button.setAttribute('aria-selected', String(button.dataset.level === level)); }); this.renderExplanation(); }
+  selectLevel(level) {
+    if(!['L0','L1','L2','L3','L4','cards'].includes(level))level='L0';
+    this.level=level;
+    if(this.current?.reading_id)remember('reading-level:'+this.current.reading_id,level);
+    document.querySelectorAll('[data-level]').forEach(button => { button.classList.toggle('active', button.dataset.level === level); button.setAttribute('aria-selected', String(button.dataset.level === level)); });
+    this.renderExplanation();
+  }
   renderExplanation() {
     if (!this.current?.reading_id) return;
     const root = $('explanation-content'); root.replaceChildren(); const trace = identifier => action(null, () => this.trace(identifier));
@@ -308,7 +333,17 @@ export class ReadingWorkspace {
     }
     if (this.level !== 'cards') {
       const content = this.layers[this.level];
-      if (content) root.append(richContent(content, {onEvidence: trace}));
+      if (content) {
+        root.append(richContent(content, {onEvidence: trace}));
+        const cards=new Map(this.cards.map(c=>[c.id,c]));
+        for(const btn of root.querySelectorAll('[data-reference]')){
+          const c=cards.get(btn.dataset.reference);
+          if(!c)continue;
+          const page=c.evidence?.[0]?.page;
+          btn.title=[c.title||c.claim,page?'第 '+page+' 页':''].filter(Boolean).join(' · ');
+          btn.textContent=(c.title||c.claim||'知识卡').slice(0,22)+(page?' · p.'+page:'');
+        }
+      }
       else root.append(empty('当前阅读版本没有这一层内容。')); return;
     }
     if (!this.cards.length) root.append(empty('当前阅读版本没有知识卡。'));
@@ -327,6 +362,10 @@ export class ReadingWorkspace {
         node.append(details);
       }
       node.append(evidenceButton(card.id, trace, '查看原文证据 ↗'));
+      const save=el('button','text-button','加入证据清单');
+      save.onclick=()=>action(save,()=>collect([{reading_id:this.current.reading_id,title:title(this.current.paper),card_id:card.id,
+          node_id:evidence[0]?.node_id,page:evidence[0]?.page,quote:quote?.slice(0,8000)}]));
+      node.append(save);
       root.append(node);
     });
     if (this.cardNext != null) { const more = el('button', 'button secondary full', '加载更多知识卡'); more.onclick = () => action(more, async () => {
@@ -346,7 +385,7 @@ export class ReadingWorkspace {
       $('evidence-location').textContent='证据定位失败，请重试。'; throw error;
     }
     if (request !== this.traceRequest || this.current?.reading_id !== rid) return;
-    const evidence = list(value.evidence); if (evidence[0]) this.pdf.showEvidence(evidence[0]);
+    const evidence = list(value.evidence); if (evidence[0]) {this.rememberPoint?.();this.pdf.showEvidence(evidence[0]);}
     else $('evidence-location').textContent='没有可定位的原文证据。';
     this.evidenceDialog(evidence.map(item => ({...item, reading_id: rid})), '原文证据 · ' + identifier);
   }
@@ -363,7 +402,8 @@ export class ReadingWorkspace {
     });
     if (!$('evidence-dialog').open) $('evidence-dialog').showModal();
   }
-  async translate(text) {
+  async translate(text,position) {
+    if(position)this.selectedPage=position.page;
     const token = this.translationToken = (this.translationToken || 0) + 1, popup = $('translation-popup');
     popup.hidden = false; $('view-reading').classList.add('translation-docked'); this.collapse('right', false);
     if (innerWidth < 1200 && !$('view-reading').classList.contains('left-collapsed')) { this.translationCollapsedLeft = true; this.collapse('left', true); }
@@ -400,8 +440,19 @@ export class ReadingWorkspace {
         const next = Math.min(Math.max(side === 'left' ? 220 : 250, width), Math.min(600, innerWidth - other - 350));
         document.documentElement.style.setProperty('--' + side, Math.max(220, next) + 'px'); remember('pane-widths', {left: $('result-pane').offsetWidth, right: $('explanation-pane').offsetWidth}); this.pdf.refresh(); };
       divider.onpointerdown = event => { const start = event.clientX, width = (side === 'left' ? $('result-pane') : $('explanation-pane')).offsetWidth;
-        divider.setPointerCapture(event.pointerId); const move = event => setWidth(width + (event.clientX - start) * (side === 'left' ? 1 : -1));
-        const finish = () => { divider.removeEventListener('pointermove', move); divider.removeEventListener('pointerup', finish); divider.removeEventListener('pointercancel', finish); };
+        event.preventDefault();
+        const anchor=this.pdf.point();let frame=0;
+        divider.setPointerCapture(event.pointerId);const move=e=>{
+          cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{
+            const other=(side==='left'?$('explanation-pane'):$('result-pane')).offsetWidth;
+            const size=Math.min(600,Math.max(side==='left'?220:250,Math.min(innerWidth-other-350,width+(e.clientX-start)*(side==='left'?1:-1))));
+            document.documentElement.style.setProperty('--'+side,size+'px');
+          });
+        };
+        const finish = () => {
+          divider.removeEventListener('pointermove',move);divider.removeEventListener('pointerup',finish);divider.removeEventListener('pointercancel',finish);
+          requestAnimationFrame(()=>{setWidth((side==='left'?$('result-pane'):$('explanation-pane')).offsetWidth);this.pdf.restore(anchor);});
+        };
         divider.addEventListener('pointermove', move); divider.addEventListener('pointerup', finish); divider.addEventListener('pointercancel', finish);
       };
       divider.onkeydown = event => { if (['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); setWidth((side === 'left' ? $('result-pane') : $('explanation-pane')).offsetWidth + (event.key === 'ArrowRight' ? 20 : -20) * (side === 'left' ? 1 : -1)); } };

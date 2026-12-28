@@ -2,7 +2,7 @@ from __future__ import annotations
 import json, os
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULTS = {"host":"127.0.0.1","port":8765,"providers":{},"download":{"timeout":35},"expansion":{"backward_depth":3,"forward_depth":1,"max_nodes":300,"max_requests":200,"max_seconds":300,"download_limit":10}}
+DEFAULTS = {"host":"127.0.0.1","port":8765,"providers":{},"download":{"timeout":35,"oa_recovery":True},"expansion":{"backward_depth":3,"forward_depth":1,"max_nodes":300,"max_requests":200,"max_seconds":300,"download_limit":10}}
 def load_config(root: Path = ROOT):
     result = json.loads(json.dumps(DEFAULTS))
     path = root / "config.local.json"

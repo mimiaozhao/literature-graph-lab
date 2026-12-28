@@ -1,4 +1,5 @@
 import {$, el, empty, notice, remember, recalled, safeURL} from './ui.js';
+import {installMotion} from './reader_motion.js?v=1227';
 
 /** A thin host for the vendored PDF.js viewer: selection, search and links remain native. */
 export class DocumentViewer {
@@ -13,10 +14,23 @@ export class DocumentViewer {
     $('pdf-find-form').onsubmit = event => { event.preventDefault(); this.find(false); };
     $('pdf-find-next').onclick = () => this.find(false, true); $('pdf-find-prev').onclick = () => this.find(true, true);
     $('pdf-toc-toggle').onclick = () => { $('pdf-toc').hidden = !$('pdf-toc').hidden; setTimeout(() => this.refresh(), 0); };
-    $('pdf-container').addEventListener('mouseup', () => this.selection());
+    this.motion=installMotion(this);
+    this.interactions=0;
+    // Cover sheets and body pages may have different dimensions. Once a
+    // reader takes over, a late page-layout event must not pull them back.
+    const takeOver=()=>{this.pendingPosition=null;this.interactions++;};
+    for(const name of ['touchstart','pointerdown','wheel','keydown']){
+      $('pdf-container').addEventListener(name,takeOver,{capture:true,passive:true});
+      $('pdf-toolbar').addEventListener(name,takeOver,{capture:true,passive:true});
+    }
+    $('pdf-container').addEventListener('mouseup', e => {if(e.button===0&&this.motion.selecting())this.selection();});
+    $('pdf-container').addEventListener('touchend',()=>{const token=this.token;setTimeout(()=>{if(token===this.token&&this.motion.selecting())this.selection();},220);});
+    window.addEventListener('pagehide',()=>this.flush());
     $('pdf-container').addEventListener('keyup', event => { if (event.shiftKey) this.selection(); });
   }
   clear() {
+    this.flush();this.motion.reset();
+    this.pendingPosition=null;this.layingOut=false;
     ++this.token; this.readingID = null; this.highlight = null;
     this.viewer?.setDocument(null); this.linkService?.setDocument(null);
     this.loadingTask?.destroy().catch(()=>{});
@@ -53,6 +67,8 @@ export class DocumentViewer {
     return this.initialized;
   }
   async load(readingID, url, match = null) {
+    this.flush();this.motion.reset();
+    this.pendingPosition=null;this.layingOut=false;
     const token = ++this.token; $('pdf-loading').hidden = false; $('pdf-empty').hidden = true;
     this.readingID = null;
     $('pdf-toolbar').hidden = true; $('pdf-toc').hidden = true;
@@ -76,8 +92,15 @@ export class DocumentViewer {
       this.viewer.setDocument(pdf); this.linkService.setDocument(pdf, null); await ready;
       if (token !== this.token) return;
       const saved = recalled('position:' + readingID, {page: 1, scale: 'page-width'});
+      this.layingOut=!!this.viewer.pagesPromise;
       this.viewer.currentScaleValue = saved.scale || 'page-width'; this.go(match?.page || saved.page || 1);
       this.readingID = readingID;
+      if(!match?.bbox&&!match?.locations&&!match?.source_locations&&saved.offset!=null&&!match?.page){
+        if(this.pendingPosition)this.pendingPosition.saved=saved;
+        this.restore(saved);
+      }
+      if(this.layingOut)this.viewer.pagesPromise.then(()=>requestAnimationFrame(()=>this.settlePosition(token)),
+        ()=>{if(this.token===token){this.layingOut=false;this.pendingPosition=null;}});
       $('pdf-page').value = this.viewer.currentPageNumber; this.persist();
       $('pdf-page').max = pdf.numPages; $('pdf-page-count').textContent = '/ ' + pdf.numPages;
       this.renderOutline([],token);
@@ -94,10 +117,59 @@ export class DocumentViewer {
   retryButton(readingID, url, match) { const button = el('button', 'button secondary', '重新载入'); button.onclick = () => this.load(readingID, url, match); return button; }
   go(page) {
     if (!this.viewer?.pagesCount) return;
-    this.viewer.currentPageNumber = Math.min(this.viewer.pagesCount, Math.max(1, Math.trunc(Number(page)) || 1));
+    const pageNumber=Math.min(this.viewer.pagesCount, Math.max(1, Math.trunc(Number(page)) || 1));
+    if(this.layingOut)this.pendingPosition={page:pageNumber};
+    this.viewer.currentPageNumber = pageNumber;
     $('pdf-page').value = this.viewer.currentPageNumber;
   }
-  zoom(factor) { if (this.viewer?.pagesCount) this.viewer.currentScale = Math.min(4, Math.max(.3, this.viewer.currentScale * factor)); }
+  settlePosition(token) {
+    if(token!==this.token)return;
+    const target=this.pendingPosition;
+    this.layingOut=false;this.pendingPosition=null;
+    if(!target||!this.readingID||!this.viewer.pagesCount||!$('pdf-container').clientHeight)return;
+    const current=this.viewer.currentScaleValue;
+    this.go(target.page);
+    if(['page-fit','page-width'].includes(current))this.viewer.currentScaleValue=current;
+    // A preset-scale update can restore PDF.js's previous viewport, which
+    // still refers to the estimated dimensions. Align the actual target
+    // element after that update, without scrolling the surrounding reader.
+    const box=$('pdf-container'),view=this.viewer.getPageView(target.page-1)?.div;
+    if(view)box.scrollTop+=view.getBoundingClientRect().top-box.getBoundingClientRect().top;
+    this.viewer.update();
+    if(target.saved)this.restore(target.saved);
+    else if(this.highlight?.bbox&&this.highlight.page===target.page){
+      this.highlight.scrollPending=true;this.drawHighlight();
+    }
+    this.viewer.update();this.persist();
+  }
+  zoom(factor) { this.motion.scale(factor); }
+  point(){
+    if(!this.readingID||!this.viewer?.pagesCount)return null;
+    const page=this.viewer.currentPageNumber,view=this.viewer.getPageView(page-1)?.div;
+    if(!view?.clientHeight||!$('pdf-container').clientHeight)return null;
+    const rect=view.getBoundingClientRect(),b=$('pdf-container').getBoundingClientRect();
+    return {page,scale:this.viewer.currentScaleValue,offset:(b.top-rect.top)/rect.height,
+            horizontal:(b.left-rect.left)/rect.width};
+  }
+  restore(saved){
+    if(!saved||!this.viewer?.pagesCount)return;
+    const id=this.readingID,token=this.token,box=$('pdf-container'),stamp=this.interactions;
+    const apply=()=>{
+      if(id!==this.readingID||token!==this.token||stamp!==this.interactions||!box.clientHeight)return;
+      const rect=this.viewer.getPageView(saved.page-1)?.div.getBoundingClientRect(),b=box.getBoundingClientRect();
+      if(rect?.height&&Number.isFinite(saved.offset)){
+        box.scrollTop+=rect.top-b.top+saved.offset*rect.height;
+        box.scrollLeft+=rect.left-b.left+(saved.horizontal||0)*rect.width;
+      }
+    };
+    apply();requestAnimationFrame(apply);
+  }
+  flush(){
+    clearTimeout(this.positionTimer);
+    if(this.pendingPosition)return;
+    const point=this.point();
+    if(point)remember('position:'+this.readingID,point);
+  }
   refresh() { if (!this.viewer?.pagesCount) return; if (['page-width','page-fit'].includes(this.viewer.currentScaleValue)) this.viewer.currentScaleValue = this.viewer.currentScaleValue; this.viewer.update(); this.drawHighlight(); }
   setZoomSelection(value) {
     const select = $('pdf-zoom'); [...select.options].filter(option => option.dataset.dynamic).forEach(option => option.remove());
@@ -105,17 +177,14 @@ export class DocumentViewer {
     select.value = value;
   }
   persist() {
-    if (!this.readingID || !this.viewer?.pagesCount) return;
+    if (!this.readingID || !this.viewer?.pagesCount || this.pendingPosition) return;
     const page = this.viewer.currentPageNumber, scale = this.viewer.currentScaleValue;
     const url = new URL(location.href), params = url.searchParams;
     const reading = params.get('reading');
     const expected = reading?.startsWith('pdf:') ? 'file:'+reading.slice(4).split('@')[0] : reading || 'paper:'+params.get('paper');
     if (params.get('view')!=='reading' || expected!==this.readingID) return;
-    const stamp = JSON.stringify([this.readingID,page,scale]);
-    if (this.positionStamp!==stamp) {
-      remember('position:' + this.readingID,{page,scale});
-      this.positionStamp=stamp;
-    }
+    clearTimeout(this.positionTimer);
+    this.positionTimer=setTimeout(()=>this.flush(),180);
     if (params.get('pdf_page')!==String(page)) {
       params.set('pdf_page',page);history.replaceState(history.state,'',url);
     }
@@ -154,6 +223,11 @@ export class DocumentViewer {
     const selection = window.getSelection(); if (!selection?.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0); if (!$('pdf-container').contains(range.commonAncestorContainer)) return;
     const text = selection.toString().trim(); if (!text || text.length < 2) return;
-    const rect = range.getBoundingClientRect(); this.onSelection(text, {x: rect.left, y: rect.bottom});
+    const start=range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement;
+    const page=Number(start?.closest('.page')?.dataset.pageNumber)||this.viewer?.currentPageNumber;
+    const rects=[...range.getClientRects()].filter(r=>r.width>0&&r.height>0);
+    const backwards=selection.anchorNode===range.endContainer&&selection.anchorOffset===range.endOffset;
+    const rect=(backwards?rects[0]:rects.at(-1))||range.getBoundingClientRect();
+    this.onSelection(text,{x:backwards?rect.left:rect.right,y:rect.bottom,top:rect.top,page});
   }
 }

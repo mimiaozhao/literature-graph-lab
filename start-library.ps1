@@ -2,19 +2,10 @@ param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 try {
     $libraryPython = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
-    if (-not (Test-Path -LiteralPath $libraryPython)) { throw 'Python environment missing. Run setup-reader.ps1 first.' }
+    if (-not (Test-Path -LiteralPath $libraryPython)) { throw 'Run deploy.ps1 first to set up the library.' }
     Push-Location -LiteralPath $PSScriptRoot
     try {
-        $portArgs = @()
-        if (Test-Path -LiteralPath '.state/server.json') {
-            try {
-                $saved = Get-Content -Raw -Encoding UTF8 '.state/server.json' | ConvertFrom-Json
-            } catch {
-                $saved = $null
-            }
-            if ($saved.requested_port -eq 8766 -and $saved.port -eq 8766) { $portArgs = @('--port','8766') }
-        }
-        $libraryBase = & $libraryPython -X utf8 -m litreader.desktop --ensure-only @portArgs
+        $libraryBase = & $libraryPython -X utf8 -m litreader.desktop --ensure-only
         if ($LASTEXITCODE -ne 0) { throw 'Library startup failed. See .state\server.stderr.log.' }
     } finally { Pop-Location }
     $libraryUrl = ([string]$libraryBase).TrimEnd('/') + '/reader/?view=library'

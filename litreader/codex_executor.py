@@ -67,6 +67,9 @@ class CodexCliExecutor:
             candidates = list(directory.glob("*/codex.exe")) if directory.is_dir() else []
             if candidates:
                 executable = str(max(candidates, key=lambda path: path.stat().st_mtime))
+            if not executable:
+                # The npm installer exposes a .cmd shim instead of codex.exe.
+                executable = shutil.which("codex.cmd")
         return [executable] if executable else None
 
     @staticmethod
@@ -162,7 +165,9 @@ class CodexCliExecutor:
         corpus_tree_stage = isinstance(task_bundle, dict) and task_bundle.get("stage") in CORPUS_TREE_STAGES
         research_stage = task_bundle.get("stage") in ({"outline", "section_screen", "candidate_screen", "section_coverage"}|novelty_stages) if isinstance(task_bundle, dict) else False
         writing_stages = {"trace_questions","trace_assess","trace_combine","trace_answer","trace_audit","grant_map","grant_section","grant_audit",
-                          "dr_terms","dr_outline","dr_notes","dr_write","dr_check","dr_coherence","dr_interpret"}
+                          "dr_terms","dr_outline","dr_notes","dr_write","dr_check","dr_coherence","dr_interpret",
+                          "language_vote","language_edit","language_verify","dr_plan",
+                          "grant_guide","grant_design","grant_select","grant_overall","grant_support","dr_claims","dr_clarify"}
         if not isinstance(task_bundle, dict) or task_bundle.get("stage") not in ({"cards", "layers", "plan", "draft", "audit", "repair", "outline", "section_screen", "candidate_screen", "section_coverage"}|novelty_stages|CORPUS_TREE_STAGES|writing_stages):
             raise ValueError("CODEX_TASK_INVALID: unsupported stage")
         if corpus_tree_stage and not isinstance(task_bundle.get("output_schema"), dict):
@@ -464,8 +469,9 @@ class CodexCliExecutor:
                        "Select the field that supports the preliminary judgment. The application copies the exact original field into the final result. "
                        "Use only selectors in the wire output even if prior feedback contains restored quotes. "
                        "Reassess the judgment against the original field; never change a classification just to pass validation. "
-                       "Direct/background decisions must select abstract. A missing abstract remains uncertain/irrelevant "
-                       "for expansion_screen, or needs_review/excluded for candidate_screen.")
+                       "For expansion_screen only, candidates explicitly flagged catalog_only=true can be screened "
+                       "for acquisition using the title selector. For all others direct/background must select abstract. "
+                       "Missing abstracts otherwise remain uncertain/irrelevant for expansion_screen or needs_review/excluded for candidate_screen.")
         if corpus_tree_stage:
             prompt += ("\nCORPUS TREE PROCEDURE: Organize the supplied frozen, validated knowledge cards and each paper's "
                        "reading logic into a coherent hierarchy of research directions. Infer the actual research objects, "
@@ -573,7 +579,11 @@ class CodexCliExecutor:
                 raise CodexExecutionError(self._classify(message), message[-4000:].strip() or f"CLI exited {process.returncode}", run_id)
             value = None
             try:
-                value = json.loads(output.read_text(encoding="utf-8-sig"))
+                if task_bundle['stage'].startswith('language_'):
+                    from .language_audit import parse_reply
+                    value=parse_reply(output.read_text(encoding='utf-8-sig'))
+                else:
+                    value = json.loads(output.read_text(encoding="utf-8-sig"))
                 if keyed_draft:
                     from .prose_output import decode_draft
                     from jsonschema import Draft202012Validator

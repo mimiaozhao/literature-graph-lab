@@ -18,6 +18,7 @@ const validLease=t=>t?.status==='leased'&&Number.isFinite(t.lease?.expires_at)&&
 
 export function processingIssue(value){
   const error=textError(value);
+  if(error.includes('no_verified_pdf_after_fallback'))return '文献无效（仅本轮）。常规下载和 Sci-Hub 都没有取得核验通过的 PDF，已跳过本篇。';
   if(error.startsWith('CODEX_EXEC_FAILED:')&&/invalid_json_schema|Invalid schema|Invalid JSON schema/.test(error))return '模型请求格式不兼容，本次复核尚未执行；原任务进度已保留，需要更新后台格式后重试。';
   if(error.startsWith('VISUAL_REVIEW_INCOMPLETE:'))return '原文视觉复核尚未完成：'+error.slice('VISUAL_REVIEW_INCOMPLETE:'.length).trim();
   if(error.includes('仍有未检查页面或未解决的图表、公式、解析问题'))return '这是旧版页面复核提示，没有列出具体问题。重试本篇会逐项复核并记录具体页码；已完成的其他论文不会重做。';

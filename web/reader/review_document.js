@@ -101,6 +101,56 @@ function citeButton(s,paper,refs,number){
   return b;
 }
 
+function statementCitations(s,refs,p,st){
+  const groups=new Map(),targets=st?new Set(st.refs):null;
+  for(const cite of list(p.citations)){
+    const selected=list(cite.refs).filter(id=>!targets||targets.has(id));
+    if(targets&&!selected.length)continue;
+    if(!groups.has(cite.key))groups.set(cite.key,[]);
+    groups.get(cite.key).push(...selected);
+  }
+  return [...groups].filter(([key])=>refs.has(key)).sort(([a],[b])=>refs.get(a).number-refs.get(b).number)
+      .map(([key,ids])=>citeButton(s,refs.get(key),ids,refs.get(key).number));
+}
+
+export function renderClaims(s,refs,onEdit){
+  const root=el('section','ux-stack'),tools=el('div','ux-toolbar'),results=el('div','ux-stack');
+  const search=el('input'),kind=el('select'),count=el('span','ux-muted');
+  search.type='search';search.placeholder='检索正文、依据或判断理由';search.setAttribute('aria-label',search.placeholder);
+  kind.setAttribute('aria-label','核对范围');
+  const rows=[];
+  for(const [i,ch] of list(s.drafts).entries())for(const [j,p] of list(ch.paragraphs).entries())
+    for(const [k,t] of list(p.statements).entries())rows.push({i,j,k,p,t,title:ch.title});
+  const label={fact:'原文事实',inference:'综合判断',insufficient:'依据不足'};
+  const fits=(r,key)=>key==='all'||key==='risk'&&r.t.high_risk||r.t.verdict===key;
+  for(const [key,name] of Object.entries({all:'全部句子',risk:'数值、因果与比较',...label})){
+    const n=rows.filter(r=>fits(r,key)).length;
+    kind.add(new Option(name+' · '+n,key));
+    if(n&&key==='insufficient')kind.value=key;
+  }
+  const draw=()=>{
+    const q=search.value.trim().toLowerCase();
+    const matches=rows.filter(r=>fits(r,kind.value)&&[r.t.text,r.title,r.t.reason,
+      ...r.p.citations.filter(c=>c.refs.some(id=>r.t.refs.includes(id))).map(c=>c.title)].join(' ').toLowerCase().includes(q));
+    count.textContent=matches.length+' / '+rows.length+' 句';
+    results.replaceChildren();
+    for(const {i,j,k,t,p,title} of matches){
+      const card=el('article','ux-item rv-statement'),top=el('div','ux-toolbar');
+      top.append(el('strong',t.verdict==='insufficient'?'ux-error':'',(i+1)+'.'+(j+1)+'.'+(k+1)+'　'+label[t.verdict]),el('span','ux-muted',title));
+      const reason=(t.reason||'').replace(/(?:\bE\d+\b(?:[、,，和与]\s*)?)+/g,'所引原文').replace(/所引原文所引原文/g,'所引原文');
+      card.append(top,el('p','',t.text),el('p','ux-muted',reason));
+      const sources=el('div','ux-toolbar');
+      const buttons=statementCitations(s,refs,p,t);
+      if(buttons.length)sources.append(el('span','ux-muted','核对原文'),...buttons);
+      if(onEdit)sources.append(button('修改这一句',()=>onEdit([i,j,k]),'text-button'));
+      card.append(sources);results.append(card);
+    }
+    if(!matches.length)results.append(el('p','ux-muted','当前筛选下没有符合条件的句子。'));
+  };
+  tools.append(kind,search,count);root.append(tools,results);
+  kind.onchange=draw;search.oninput=draw;draw();return root;
+}
+
 export function renderArticle(s,refs){
   const article=el('div','rv-article'),main=el('article','rv-prose'),toc=el('nav','rv-toc');
   toc.setAttribute('aria-label','章节导航');toc.append(el('h3','','章节目录'));
@@ -122,15 +172,16 @@ export function renderArticle(s,refs){
     toc.append(jump);mobile.add(new Option(chapter.title,String(i)));sections.push({section,jump});
     section.append(el('h2','',chapter.title));
     for(const paragraph of chapter.paragraphs){
-      const p=el('p','',paragraph.text),groups=new Map();
-      for(const cite of list(paragraph.citations)){
-        if(!groups.has(cite.key))groups.set(cite.key,[]);
-        groups.get(cite.key).push(...list(cite.refs));
-      }
-      for(const [key,ids] of groups){
-        const paper=refs.get(key);
-        p.append(citeButton(s,paper,ids,paper.number));
-      }
+      const p=el('p');
+      if(paragraph.statements?.length&&s.claim_report){
+        for(const st of paragraph.statements){
+          const tail=st.text.match(/[。！？.!?]+[”’）)]*\s*$/)?.[0]||'';
+          p.append(document.createTextNode(st.text.slice(0,st.text.length-tail.length)),
+                   ...statementCitations(s,refs,paragraph,st));
+          if(st.verdict==='insufficient')p.append(el('span','ux-error','〔待核〕'));
+          p.append(document.createTextNode(tail));
+        }
+      }else p.append(document.createTextNode(paragraph.text),...statementCitations(s,refs,paragraph,null));
       section.append(p);
     }
     if(!chapter.paragraphs.length)section.append(el('p','rv-warning','这一章还没有通过核对的正文。'));

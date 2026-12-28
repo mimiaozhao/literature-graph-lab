@@ -45,7 +45,59 @@ export class SettingsWorkspace {
       sections.append(jump);
     }
     this.content.prepend(sections);
+    this.institution=el('details','page-card institution-settings');
+    this.institution.id='institution-settings';
+    this.institution.innerHTML=`
+      <summary>学校与机构登录</summary>
+      <form class="institution-form">
+        <label>学校或机构名称<input name="school" maxlength="200"></label>
+        <label>Shibboleth 机构标识（可选）<input name="entity" maxlength="2048" type="url" placeholder="https://sso.example.edu/idp/shibboleth"></label>
+        <p class="help">使用机构直达登录时，填写图书馆提供的 entityID。校园网访问或在出版平台手动选择学校时可留空。</p>
+        <div class="inline-actions">
+          <button type="submit" class="button secondary">保存机构设置</button>
+          <button type="button" class="text-button">重新读取</button>
+        </div>
+        <p class="help" role="status"></p>
+      </form>`;
+    this.institution.ontoggle=()=>{
+      if(this.institution.open&&!this.institutionRevision)this.institutionRequest(false);
+    };
+    this.institution.querySelector('button[type=button]').onclick=()=>this.institutionRequest(false);
+    this.institution.querySelector('form').onsubmit=e=>{
+      e.preventDefault();
+      this.institutionRequest(true);
+    };
+    $('settings-status').closest('.page-card').after(this.institution);
     this.setBusy(false);
+  }
+  showInstitution(){
+    this.institution.open=true;
+    this.institution.scrollIntoView({block:'center'});
+  }
+  async institutionRequest(save){
+    if(this.loadingInstitution || (save&&!this.institutionRevision))return;
+    this.loadingInstitution=true;
+    const form=this.institution.querySelector('form');
+    const message=form.querySelector('[role=status]');
+    message.textContent=save?'正在保存…':'正在读取…';
+    const {school,entity}=form.elements;
+    for(const field of form.elements)field.disabled=true;
+    try{
+      const options=save?{method:'PUT',body:{
+        name:school.value,entity_id:entity.value,expected_revision:this.institutionRevision
+      }}:{};
+      const profile=await readerAPI('/institution',options);
+      this.institutionRevision=profile.revision;
+      school.value=profile.name;
+      entity.value=profile.entity_id;
+      message.textContent=save?'机构设置已保存，下次打开登录入口时生效。':'';
+    }catch(error){
+      message.textContent=error.message;
+    }finally{
+      for(const field of form.elements)field.disabled=false;
+      form.querySelector('button[type=submit]').disabled=!this.institutionRevision;
+      this.loadingInstitution=false;
+    }
   }
   setBusy(busy){
     this.busy=busy;
@@ -224,12 +276,16 @@ export class SettingsWorkspace {
     this.status = status; const root = $('settings-status'); root.replaceChildren();
     const codex = status.codex || {}, translation = status.translation || {}, index = status.index || {};
     const rows = [
-      ['Codex',codex.ready ? '已登录 · 可执行任务' : codex.installed ? '等待登录' : 'CLI 未安装',codex.error],
-      ['离线翻译',translation.ready ? '英中双向模型已就绪' : '模型尚未就绪',list(translation.missing_pairs).join('、') || translation.error],
+      ['Codex',codex.ready ? '已登录 · 可执行任务' : codex.installed ? '等待登录' : 'CLI 未安装',
+       codex.ready ? '' : !codex.installed ? '请让本机 Agent 安装 Codex CLI，重启文献库后登录。' :
+       codex.error?.startsWith('CODEX_STATUS_FAILED') ? '检测失败，请检查 Codex 命令后刷新连接状态。' : '点击下方登录，完成浏览器授权后刷新状态。'],
+      ['离线翻译（可选）',translation.ready ? '英中双向模型已就绪' : translation.available===false ? '组件未安装' : '待安装模型',
+       translation.available===false ? '需要划词翻译时，请让 Agent 在安装目录运行 setup-reader.ps1，再刷新状态。' : list(translation.missing_pairs).join('、') || translation.error],
       ['文献索引',(index.papers ?? index.paper_count ?? 0) + ' 篇 · ' + (index.chunks ?? index.chunk_count ?? 0) + ' 个片段' + (index.refreshing?' · 更新中':''), index.error],
     ];
     rows.forEach(([name,state,detail]) => { const row = el('div'); row.append(el('strong','',name + ' · ' + state)); if (detail) row.append(el('small','',detail)); root.append(row); });
     $('translation-install').textContent = translation.ready ? '检查 / 补装离线模型' : '安装英中离线翻译模型';
+    $('translation-install').hidden = translation.available===false;
     $('codex-login').disabled = !codex.installed; $('codex-login').textContent = codex.ready ? '重新登录 Codex ↗' : '登录 Codex ↗';
   }
 }

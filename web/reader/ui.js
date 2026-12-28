@@ -13,7 +13,7 @@ export function loading(text = '正在读取…') {
 }
 let noticeTimer;
 export function notice(text, error = false) {
-  clearTimeout(noticeTimer); $('notice').textContent = text; $('notice').classList.toggle('error', error); $('notice').hidden = false;
+  clearTimeout(noticeTimer); $('notice').textContent=''; $('notice').append(el('span','notice-message',text)); $('notice').classList.toggle('error', error); $('notice').hidden = false;
   const close=el('button','notice-dismiss','×');close.type='button';close.setAttribute('aria-label','关闭提示');
   close.onclick=()=>{$('notice').hidden=true;};
   $('notice').append(close);
@@ -91,7 +91,18 @@ export function richContent(value, {onEvidence = () => {}, depth = 0} = {}) {
   for (const [key, item] of Object.entries(value).sort(([a],[b]) => (proseOrder[a] ?? 4) - (proseOrder[b] ?? 4))) {
     if (item == null || technical.has(key) || key === 'title' || (key === 'summary' && item === value.overview)) continue;
     if (['card_ids','evidence_node_ids','source_node_ids','node_ids'].includes(key)) {
-      const chips = el('div'); list(item).forEach(value => chips.append(evidenceButton(value, onEvidence))); root.append(chips); continue;
+      const ids=[...new Set(list(item))];
+      if(!ids.length)continue;
+      const chips = el('div','ux-evidence-list');
+      ids.forEach((id,n)=>{
+        const page=String(id).match(/:P0*(\d+)-/);
+        const label=page?'原文 p.'+page[1]:(key==='card_ids'?'知识卡 ':'原文 ')+(n+1);
+        const item=evidenceButton(id,onEvidence,label);item.title=String(id);item.dataset.reference=id;chips.append(item);
+      });
+      if(ids.length>4){
+        const more=el('details','card-original');more.append(el('summary','','展开 '+ids.length+' 条原文依据'),chips);root.append(more);
+      }else root.append(chips);
+      continue;
     }
     if (key === 'evidence' && Array.isArray(item)) {
       const chips = el('div'); item.forEach(entry => { if (entry.node_id) chips.append(evidenceButton(entry.node_id, onEvidence, entry.page ? '原文 p.' + entry.page : '原文证据')); }); root.append(chips); continue;

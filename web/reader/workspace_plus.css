@@ -1,0 +1,91 @@
+/* Controls shared by source selection, language review and job recovery. */
+.ux-stack,.ux-options,.ux-control,.ux-col {display:flex;flex-direction:column;gap:12px;min-width:0}
+.ux-stack,.ux-options,.ux-block,.ux-item,.ux-dialog {overflow-wrap:anywhere;color:#243d38;line-height:1.7}
+.ux-stack :is(p,h3),.ux-item p,.ux-block p {margin:5px 0}
+.ux-muted {color:#506963;font-size:13px;display:block;line-height:1.65}
+.ux-error {color:#964d18;line-height:1.6;font-size:14px}
+.ux-toolbar,.ux-tags,.ux-reading-bar,.ux-field-select {display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.ux-toolbar {margin:8px 0}
+.ux-toolbar :is(button,a) {min-height:32px;white-space:normal}
+.ux-toolbar>input:not([type=checkbox]),.ux-toolbar>select {flex:0 1 auto;min-width:0;max-width:100%;width:auto}
+.ux-item,.ux-block {background:white;border:1px solid #d6e3df;border-radius:10px;padding:14px 17px;min-width:0}
+.ux-block {padding:0 14px}
+.ux-block[open] {padding-bottom:12px}
+.ux-block>summary {cursor:pointer;padding:12px 0;color:#1d5148;font-weight:600;font-size:14px}
+.ux-block[open]>summary {border-bottom:1px solid #e4ece8;margin-bottom:12px}
+.ux-block>summary:hover {color:#0f715f}
+.ux-block+.ux-block,.ux-item+.ux-item {margin-top:9px}
+.ux-stack>.ux-block,.ux-stack>.ux-item {margin-top:0}
+.ux-control {gap:5px;font-weight:500;font-size:13px}
+.ux-control>span {color:#38574f}
+.ux-control :is(select,input,textarea),.ux-dialog :is(select,input,textarea) {min-width:0;max-width:100%;background:#fff}
+.ux-control>textarea,.ux-block textarea {width:100%;padding:10px 12px;resize:vertical;line-height:1.75;font-size:14px}
+.ux-pair,.ux-fields,.ux-stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+.ux-stats {grid-template-columns:repeat(4,minmax(0,1fr));background:#f1f7f5;border:1px solid #e2eee9;border-radius:10px;padding:14px 18px}
+.ux-stats strong {color:#135b4c;font-weight:600;font-size:21px;font-variant-numeric:tabular-nums}
+.ux-stats.ux-review-holds {grid-template-columns:repeat(auto-fit,minmax(min(108px,100%),1fr))}
+.ux-check,.review-controls .ux-check,.rv-form .ux-check {cursor:pointer;display:flex;gap:9px;align-items:flex-start;flex-direction:row;line-height:1.7;padding:5px 0;font-size:14px}
+.ux-check input[type=checkbox],.ux-toolbar input[type=checkbox] {width:17px;height:17px;min-height:0;flex:none;margin-top:3px;accent-color:#176853}
+.ux-chip {border:1px solid #c7dcd4;background:#eef6f2;color:#155c4e;padding:5px 10px;cursor:pointer;font:inherit;font-size:13px;border-radius:6px}
+.ux-directions,.ux-scroll {max-height:min(40dvh,320px);overflow:auto;overscroll-behavior:contain;min-width:0}
+.ux-scroll>.ux-check {border-bottom:1px solid #e4ece8;padding:10px 2px}
+.ux-fields>.ux-before,.ux-fields>.ux-after {padding:14px;border-radius:6px;font-size:14px;line-height:1.85;margin-bottom:8px}
+.ux-before {background:#fff6ee}
+.ux-after {background:#e9f5ef}
+.ux-before:before,.ux-after:before {font-size:12px;font-weight:600;display:block;color:#49635c;margin-bottom:6px}
+.ux-before:before {content:"修改前"}
+.ux-after:before {content:"修订候选"}
+.ux-coverage table {width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px;font-variant-numeric:tabular-nums}
+.ux-coverage td,.ux-coverage th {padding:7px 6px;border-bottom:1px solid #e0eae7;text-align:right}
+.ux-coverage tr.preferred {background:#e9f5ef}
+.ux-coverage tr>:first-child {text-align:left;width:58%}
+.ux-dialog {border:1px solid #d8e5df;border-radius:16px;padding:0;width:min(920px,94vw);max-width:none;max-height:92dvh;overflow:hidden;background:white;box-shadow:0 12px 70px #112c272e}
+.ux-dialog[open] {display:flex;flex-direction:column}
+.ux-dialog::backdrop {background:rgba(20,42,37,.35)}
+.ux-dialog>header {display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;background:white;border-bottom:1px solid #dae5e1;padding:13px 22px}
+.ux-dialog h2 {font-size:19px;margin:0;letter-spacing:.01em}
+.ux-body {overflow:auto;padding:18px 22px;overscroll-behavior:contain;min-height:0}
+.ux-body>.ux-toolbar {margin-top:0}
+.ux-body .text-button,.ux-block .text-button {white-space:normal;text-align:left}
+.ux-body .ux-control {margin:10px 0}
+.ux-dialog.ux-wide {height:96dvh;width:98vw;max-height:96dvh}
+.ux-body.ux-compare {display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1;padding:0;background:#d9e8e3}
+.ux-compare iframe {width:100%;height:100%;min-height:55vh;border:0}
+.ux-embedded>header,.ux-embedded .app-header,.ux-comparing .document-actions,.ux-embedded #view-reading .ux-reading-bar {display:none}
+.ux-embedded #view-reading {height:100dvh}
+.ux-embedded {--header:0px}
+.ux-reading-bar {flex:none;gap:4px}
+.ux-reading-bar button {padding:4px 6px;min-height:28px;font-size:12px}
+.document-footer #evidence-location {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ux-field-select {justify-content:space-between;margin-top:5px}
+.ux-field-select>select {font-size:12px;width:auto;padding:4px 6px}
+#ux-language {margin:14px 0;scroll-margin-top:118px}
+#ux-language>summary {font-size:16px;padding:16px 0}
+.ux-editor {margin-top:6px}
+.ux-options {gap:7px;padding:10px 0}
+.ux-options .ux-block {background:#f7faf9;padding-inline:10px}
+.ux-options select {min-width:0;width:100%;text-overflow:ellipsis}
+.ux-options .ux-control {margin:0}
+.ux-options>small {font-size:12px}
+.ux-stack button:focus-visible,.ux-dialog button:focus-visible,.ux-reading-bar button:focus-visible {outline:2px solid #167462;outline-offset:2px}
+.ux-block :is(input,textarea,select),.ux-dialog :is(input,textarea,select) {font-family:inherit}
+@media(max-width:800px){
+ .ux-fields,.ux-body.ux-compare {grid-template-columns:minmax(0,1fr)}
+ .ux-stats {grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}
+ .ux-body {padding:12px}
+ .ux-block,.ux-item {padding-inline:10px}
+ .ux-reading-bar {gap:0}
+ .ux-reading-bar button {padding-inline:4px}
+ .ux-dialog>header {padding:10px 14px}
+ .ux-compare iframe {min-height:65dvh}
+ .ux-coverage table {font-size:12px}
+ .ux-coverage tr>:first-child {width:50%}
+ #view-reading .document-footer {padding-inline:7px;gap:3px}
+}
+.rv-statement .rv-cite {font-size:14px;vertical-align:baseline;min-height:30px;line-height:1.4}
+.rv-statement p {margin:6px 0;line-height:1.75}
+.rv-statement .ux-toolbar {gap:7px}
+.rv-statement .ux-toolbar .text-button {margin-left:auto}
+.rv-statement .ux-muted {font-size:13px;overflow-wrap:anywhere}
+.rv-prose .rv-cite {margin:0 1px}
+.rv-batch-progress {display:block;margin:10px 0 4px;width:min(470px,100%);height:7px;accent-color:#137663}

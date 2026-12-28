@@ -20,6 +20,23 @@ import httpx
 class ZoteroError(RuntimeError):
     """An actionable error reading the local Zotero library."""
 
+    def __init__(self, message: str, code: str = "unavailable"):
+        super().__init__(message)
+        self.code = code
+
+
+def personal_source_id(rows):
+    ids = set()
+    for row in rows:
+        library = row.get("library") or {}
+        if not isinstance(library, dict) or library.get("type") not in {None, "user"}:
+            raise ZoteroError("Zotero API 返回了非个人文库数据，已停止导入。")
+        if library.get("id"):
+            ids.add(str(library["id"]))
+    if len(ids) > 1:
+        raise ZoteroError("Zotero API 返回多个来源文库，已停止导入。")
+    return "zotero:users/" + next(iter(ids)) if ids else "zotero:personal"
+
 
 def local_path_from_url(value: str) -> Path:
     """Decode a local file URI without opening it or accessing the network.
@@ -78,26 +95,41 @@ class ZoteroClient:
         self.close()
 
     def _get(self, route: str, *, params: dict | None = None,
-             allow_missing: bool = False) -> httpx.Response | None:
+             allow_missing: bool = False, timeout: float | None = None) -> httpx.Response | None:
         try:
             response = self.session.get(
                 self.base_url + "/api/users/0/" + route,
                 params=params, headers={"Zotero-API-Version": "3"},
-                follow_redirects=False, timeout=self.timeout,
+                follow_redirects=False, timeout=self.timeout if timeout is None else timeout,
             )
         except httpx.TimeoutException as exc:
-            raise ZoteroError("Zotero 本地 API 超时；请等待 Zotero 完成启动或同步后重试。") from exc
+            raise ZoteroError("Zotero 本地 API 超时，请等待 Zotero 完成启动或同步后重试。", "timeout") from exc
         except httpx.HTTPError as exc:
-            raise ZoteroError("无法连接 Zotero 本地 API（23119）；请启动 Zotero 并启用本地 API。") from exc
+            raise ZoteroError("无法连接本机 Zotero（23119），请启动 Zotero 并确认已启用本地 API。", "offline") from exc
         if response.status_code == 404 and allow_missing:
             return None
         if response.status_code in {401, 403, 404}:
-            raise ZoteroError("Zotero 本地 API 不可用或未启用；请检查本地 API 设置并重启 Zotero。")
+            raise ZoteroError("Zotero 本地 API 不可用或未启用，请在“设置 → 高级”中允许本机应用访问，再重新检测。", "api_disabled")
         if 300 <= response.status_code < 400:
             raise ZoteroError("Zotero API 返回重定向；为保持本地只读导入，未跟随链接。")
         if response.status_code != 200:
             raise ZoteroError(f"Zotero 本地 API 返回 HTTP {response.status_code}；请检查 Zotero 后重试。")
         return response
+
+    def probe(self):
+        """Identify the personal library without walking the collection or attachments."""
+        response = self._get("items/top", params={"limit": 1, "format": "json", "includeTrashed": 0}, timeout=4)
+        try:
+            rows = response.json()
+        except ValueError as exc:
+            raise ZoteroError("本地接口未返回 Zotero 题录，请核对端口 23119。") from exc
+        if not isinstance(rows, list) or any(
+            not isinstance(r, dict) or not r.get("key") or not isinstance(r.get("data"), dict) for r in rows
+        ):
+            raise ZoteroError("无法识别本机 Zotero 题录，请检查本地 API 设置。")
+        source_id = personal_source_id(rows)
+        library = (rows[0].get("library") or {}) if rows else {}
+        return {"source_id": source_id, "source_label": library.get("name") or "个人文库"}
 
     @staticmethod
     def _number_header(response: httpx.Response, name: str) -> int | None:
@@ -175,16 +207,7 @@ class ZoteroClient:
         if (self._fingerprint(items) != self._fingerprint(verified_items)
                 or self._fingerprint(collections) != self._fingerprint(verified_collections)):
             raise ZoteroError("Zotero 文库在读取期间发生变化；请暂停编辑或同步后重新导入。")
-        library_ids = set()
-        for row in items + collections:
-            library = row.get("library") or {}
-            if library.get("type") not in {None, "user"}:
-                raise ZoteroError("Zotero API 返回了非个人文库数据，已停止导入。")
-            if library.get("id"):
-                library_ids.add(str(library["id"]))
-        if len(library_ids) > 1:
-            raise ZoteroError("Zotero API 返回多个来源文库，已停止导入。")
-        source_id = "zotero:users/" + next(iter(library_ids)) if library_ids else "zotero:personal"
+        source_id = personal_source_id(items + collections)
         items = [row for row in items if not row["data"].get("deleted")]
         collections = [row for row in collections if not row["data"].get("deleted")]
         counts = {name: sum(row["data"].get("itemType") == typ for row in items)

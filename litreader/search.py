@@ -103,20 +103,31 @@ class SearchService:
             db.close()
 
     def _stamp(self, record, metadata):
-        package = Path(record["package_path"])
-        paths = [package / name for name in ("source_map.json", "knowledge.json", "layers.json",
-                                            "visual_review.json", "index/manifest.json")]
-        for directory in ("source", "assets", "layers"):
-            folder = package / directory
-            if folder.is_dir():
-                paths.extend(p for p in folder.rglob("*") if p.is_file())
-        stats = []
-        for path in sorted(set(paths)):
+        package=os.fspath(record['package_path'])
+        entries={}
+        for name in ('source_map.json','knowledge.json','layers.json','visual_review.json',os.path.join('index','manifest.json')):
             try:
-                stat = path.stat()
-                stats.append((str(path.relative_to(package)), stat.st_size, stat.st_mtime_ns))
+                stat=os.stat(os.path.join(package,name))
+                entries[name]=(name,stat.st_size,stat.st_mtime_ns)
             except OSError:
-                stats.append((str(path.relative_to(package)), "missing"))
+                entries[name]=(name,'missing')
+        def scan(directory):
+            # DirEntry reuses directory metadata on Windows. Preserve exactly
+            # the old stamp, including optional and nested assets and sort order.
+            try:
+                with os.scandir(os.path.join(package,directory)) as files:
+                    for item in files:
+                        relative=os.path.join(directory,item.name)
+                        if item.is_dir(follow_symlinks=False):
+                            scan(relative)
+                        elif item.is_file():
+                            try:
+                                stat=item.stat()
+                                entries[relative]=(relative,stat.st_size,stat.st_mtime_ns)
+                            except OSError:entries[relative]=(relative,'missing')
+            except (FileNotFoundError,NotADirectoryError):pass
+        for directory in ('source','assets','layers'):scan(directory)
+        stats=[entries[k] for k in sorted(entries,key=Path)]
         publication={k:record.get(k) for k in ('id','paper_id','pdf_sha256','source_version_id','source_map_sha256','knowledge_sha256','processing_version')}
         searchable={k:metadata.get(k) for k in ('title','abstract','authors','doi','year')}
         return _hash([INDEX_VERSION, publication, searchable, stats])
@@ -514,20 +525,23 @@ class SearchService:
                 "offset":offset,"limit":limit,"search_mode":mode,"index_refreshing":self._refreshing,
                 "page_key":_hash([stamp,mode,ids])}
 
-    def search(self, query, offset=0, limit=20, *, screening="topic", field="auto", _rankings=None, _index_ready=False):
+    def search(self, query, offset=0, limit=20, *, screening="topic", field="auto", operator="all", _rankings=None, _index_ready=False):
         if screening not in {"topic", "section"}:
             raise ValueError("INVALID_SEARCH_SCREENING")
         if not isinstance(query, str) or len(query) > 20000:
             raise ValueError("INVALID_QUERY: provide a topic up to 20000 characters")
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("INVALID_PAGINATION: offset >= 0 and limit in 1..200 are required")
-        if field not in {'auto','title','author','doi','phrase'}:
+        from .field_search import FIELDS,scoped
+        if field not in {'auto','title','author','doi','phrase',*FIELDS} or operator not in {'all','any'}:
             raise ValueError("INVALID_SEARCH_FIELD")
         query = query.strip()
         if screening == 'topic' and field == 'auto' and query and (query[0],query[-1]) in {('"','"'),('“','”')}:
             field, query = 'phrase', query[1:-1].strip() or '""'
         if not _index_ready and not self.live:
             self.ensure_index(include_embeddings=bool(query) and field=='auto' and not doi_query(query))
+        if query and field in FIELDS:
+            with self.lock:return scoped(self,query,field,operator,offset,limit)
         if screening == 'topic' and query and field != 'phrase':
             with self._db() as db:
                 db.execute('BEGIN')

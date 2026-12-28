@@ -43,6 +43,8 @@ class ReaderService:
         self.proposals = Proposals(self)
         from .dualrag.flow import DualReview
         self.dual_review = DualReview(self)
+        from .source_suggestions import Suggestions
+        self.suggestions=Suggestions(self)
         self.search_engine.on_index=self.knowledge.sync_publications
         self.scheduler = ReaderScheduler(self, start=start_worker)
         if start_worker and hasattr(self.search_engine,'start_background'):self.search_engine.start_background()
@@ -51,14 +53,20 @@ class ReaderService:
         return {"codex": self.executor.status(), "translation": self.translation.status(),
                 "index": self.search_engine.status(), "config_hash": self.profiles.get()["hash"]}
 
-    def search(self, query, offset=0, limit=20, *, screening="topic", document_type=None, field="auto"):
+    def search(self, query, offset=0, limit=20, *, screening="topic", document_type=None, field="auto",operator="all",directions=None):
         options = {"screening": screening} if screening != "topic" else {}
         if field != "auto":
             options["field"] = field
+        if operator!='all':options["operator"]=operator
         from .evidence_sources import literature_role
-        if document_type:
-            if document_type not in {"review","book","research","article","unknown"} or not 1<=limit<=200 or offset<0:
+        if document_type or directions:
+            if document_type not in {None,"review","book","research","article","unknown"} or not 1<=limit<=200 or offset<0:
                 raise ValueError("INVALID_DOCUMENT_FILTER")
+            scope=None
+            if directions:
+                from .research_space import map_scope
+                scope=map_scope(self,query,directions)
+                allowed={k for k,v in scope["papers"].items() if set(v['paths']).intersection(directions)}
             rows=[]
             cursor=0
             page_key=None
@@ -67,12 +75,16 @@ class ReaderService:
                 if cursor and page_key!=page.get("page_key"):
                     raise ValueError("检索期间索引已更新，请重新检索。")
                 page_key=page.get("page_key")
-                rows.extend(r for r in page["results"] if literature_role(r.get("paper",r))==document_type)
+                rows.extend(r for r in page["results"] if (not document_type or literature_role(r.get("paper",r))==document_type)
+                            and (not scope or r["paper_id"] in allowed))
                 cursor+=len(page["results"])
                 if not page["results"] or cursor>=page["total"]:break
             needs_check=[r for r in rows if r.get("relevance",{}).get("status") in {"needs_review","out_of_scope"}]
             result={**page,"results":rows[offset:offset+limit],"offset":offset,"limit":limit,"total":len(rows),
                     "screened_out":needs_check[:200] if not offset else [],"screened_out_total":len(needs_check)}
+            if scope:
+                from review_writing.store import digest
+                result.update(page_key=digest([page_key,scope['id'],directions,document_type]),map_id=scope['id'])
         else:
             result = self.search_engine.search(query, offset=offset, limit=limit, **options)
         for row in result["results"]:

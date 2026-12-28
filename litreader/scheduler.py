@@ -157,12 +157,14 @@ class ReaderScheduler:
             other=db.execute("SELECT id,kind FROM records WHERE kind IN ('reader_novelty','reader_expansions') AND json_extract(data,'$.execution_status') IN ('queued','running')").fetchall()
             other+=db.execute("SELECT id,kind FROM records WHERE kind='reader_corpus_trees' AND json_extract(data,'$.execution_status') IN ('queued','running')").fetchall()
             other+=db.execute("SELECT id,kind FROM records WHERE kind IN ('reader_evidence_traces','reader_grant_proposals','dualrag_review') AND json_extract(data,'$.execution_status') IN ('queued','running')").fetchall()
+            other+=db.execute("SELECT id,kind FROM records WHERE kind='reader_source_suggestions' AND json_extract(data,'$.execution_status')='queued' AND coalesce(json_extract(data,'$.due'),0)<=?",(time.time(),)).fetchall()
         for r in reviews:
             if r['state'] in {'queued','running'} and r['phase'] not in {'paused','cancelled','waiting_user','outline_review','evidence_review'}:
                 rows.append({'id':r['id'],'kind':'review','label':'综述 / 章节检索'})
         kinds={'reader_novelty':('novelty','查新'),'reader_expansions':('expansion','文献扩充'),'reader_corpus_trees':('corpus_tree','全库研究方向归纳')}
         kinds.update(reader_evidence_traces=("evidence_trace","深度追查"),reader_grant_proposals=("proposals","项目申报书"))
         kinds["dualrag_review"]=("dual_review","DualRAG 综述")
+        kinds["reader_source_suggestions"]=("suggestions","外部补检")
         for r in other:rows.append({'id':r['id'],'kind':kinds[r['kind']][0],'label':kinds[r['kind']][1]})
         active_tasks=self.workflow_workers.active()
         active_ids={u['id'] for u in active_tasks}

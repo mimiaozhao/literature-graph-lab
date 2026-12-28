@@ -1,8 +1,12 @@
 import {api, readerAPI} from './api.js';
-import {$, el, action, notice, safeURL} from './ui.js';
-import {ExpansionProgress} from './expansion_progress.js?v=20261210';
-import {BrowserStartPrompt} from './browser_start_prompt.js?v=20261103-manual';
-import {ExpansionAccessPanel} from './expansion_access.js?v=20261215-search';
+import {recoveryButton} from './local_recovery.js?v=0.5.0';
+import {$, el, action, notice, safeURL, recalled, remember} from './ui.js';
+import {ExpansionProgress} from './expansion_progress.js?v=0.5.0';
+import {BrowserStartPrompt} from './browser_start_prompt.js?v=browser-picker';
+import {browserControls, browserPicker, browserSelection} from './expansion_browser.js';
+import {ExpansionGuide} from './expansion_guide.js?v=0.5.0';
+import {typeMenu, filterCounts, publicationLine, publicationErrors, proofSummary, lookupHint, candidateAssessment} from './expansion_materials.js';
+import {ExpansionAccessPanel} from './expansion_access.js?v=0.5.0';
 import {syncExpansionRoute} from './expansion_route.js?v=20261103-task-route';
 
 const phases = {planning:'生成检索策略',strategy_review:'等待确认策略',needs_input:'需要补充研究主题',discovering:'检索与筛选',
@@ -25,24 +29,39 @@ const waitInfo=row=>row.error==='institution_login_required'&&!row.diagnostics?.
   ?['登录状态未核实','这条历史暂停记录未保存明确的登录证据；任务恢复时会自动复核当前页面。']
   :browserWaits[row.error];
 const transientBrowserErrors=['download_timeout','browser_command_timeout','browser_evaluation_failed','browser_download_failed','article_pdf_link_not_ready','pdf_navigation_timeout','pdf_document_not_ready','pdf_document_changed','pdf_fetch_timeout','pdf_fetch_failed','pdf_chunk_incomplete','unconfirmed_login_gate','login_prompt_cleared'];
-const downloadErrors={doi_required_for_verified_download:'缺少 DOI，尚不能自动核实 PDF 身份；本篇不计入新增，继续以相关候选替补。',expected_doi_required_for_automatic_verification:'PDF 身份待核实，不计入新增。',doi_not_found_in_front_matter:'已取得 PDF，但首页未找到匹配的 DOI，身份仍待核验，不计入新增。',doi_mismatch:'PDF 的 DOI 与目标论文不一致，不计入新增。',...Object.fromEntries(transientBrowserErrors.map(code=>[code,'浏览器页面或传输暂未就绪，未取得有效正文；不能据此判断需要登录。'])),source_access_blocked:'部分来源拒绝访问，暂未取得可核验正文；此项不计入成功篇数。',no_verified_pdf_available:'暂未取得可核验正文。',rate_limited:'下载来源限流，当前尝试未取得正文。',timeout:'下载来源请求超时。',publisher_or_campus_access_required:'下载来源访问失败，尚未确认存在登录要求。'};
-const reasons = {target_reached:'已达到目标篇数',download_budget:'本轮下载尝试额度已用完',candidate_budget:'本轮候选筛选额度已用完',
+const downloadErrors={expected_doi_required_for_automatic_verification:'PDF 身份待核实，不计入新增。',doi_not_found_in_front_matter:'已取得 PDF，但首页未找到匹配的 DOI，身份仍待核验，不计入新增。',doi_mismatch:'PDF 的 DOI 与目标论文不一致，不计入新增。',...Object.fromEntries(transientBrowserErrors.map(code=>[code,'浏览器页面或传输暂未就绪，未取得有效正文；不能据此判断需要登录。'])),source_access_blocked:'部分来源拒绝访问，暂未取得可核验正文；此项不计入成功篇数。',no_verified_pdf_available:'暂未取得可核验正文。',rate_limited:'下载来源限流，当前尝试未取得正文。',timeout:'下载来源请求超时。',publisher_or_campus_access_required:'下载来源访问失败，尚未确认存在登录要求。'};
+Object.assign(downloadErrors,{
+  ...publicationErrors,
+  doi_required_for_verified_download:'缺少 DOI，旧记录未核验正文。若有机构库链接，可重试下载。',
+  repository_pdf_not_listed:'页面未列出可识别的正文 PDF，请打开来源页核对。',
+  repository_multiple_files:'机构库列出多份 PDF，请在来源页确认正文版本。',
+  repository_record_mismatch:'机构库的记录编号或题名与题录不符。',
+  repository_author_mismatch:'作者与题录不符或无法从封面确认。',
+  repository_year_mismatch:'未能核实题录年份，请核对来源页与封面。',
+  repository_thesis_unverified:'未能从封面确认这是学位论文。',
+  repository_doi_conflict:'来源含有 DOI，请核对目标文献的标识。',
+  repository_metadata_incomplete:'机构库页面缺少可用于核验的题录信息。',
+  repository_http_error:'机构库未返回正文，请查看来源页或稍后重试。',
+  repository_page_too_large:'来源页面超出读取限制。',
+  partial_download:'PDF 传输不完整，请重试。',not_a_pdf:'下载内容不是 PDF。',
+  suspicious_pdf:'疑似预览或附件，尚未确认正文。',title_mismatch:'封面题名与题录不符。'
+});
+const reasons = {already_in_library:'指定文献已有核验通过的正文',target_reached:'已达到目标篇数',download_budget:'本轮下载尝试额度已用完',candidate_budget:'本轮候选筛选额度已用完',
   request_budget:'本轮元数据请求额度已用完',sources_unavailable:'剩余数据源暂不可用',candidates_exhausted:'已确认策略下的候选已检索完'};
 const lines = value => value.split('\n').map(x=>x.trim()).filter(Boolean);
 const connectionErrors=new Set(['browser_connection_required','browser_disconnected','browser_connection_failed','browser_connection_timeout','browser_worker_unavailable','browser_operation_timeout']);
-const connectionMessages={
-  browser_status_unavailable:'连接状态暂时无法读取，请手动刷新后再开始检索。',
-  browser_connection_timeout:'15 分钟内未建立浏览器连接，尚未打开登录页面。可以重新连接。',
-  browser_connection_failed:'浏览器连接失败，尚未打开登录页面。请确认 Edge 已打开，再重新连接。',
-  browser_disconnected:'浏览器连接已断开。请重新连接，随后继续原任务。',
-  browser_worker_unavailable:'浏览器连接组件暂不可用，请重新连接。',
-  browser_operation_timeout:'浏览器连接操作超时，请重新连接。',
-  browser_endpoint_file_unavailable:'无法读取 Edge 当前连接地址。请先打开 Edge 并检查浏览器连接设置。',
-  browser_endpoint_file_invalid:'Edge 当前连接地址与配置不匹配，请检查校园浏览器配置。'
-};
 
 export class ExpansionWorkspace {
-  constructor({onProcess,onBrowser,onSettings}) { this.onProcess=onProcess;this.onBrowser=onBrowser;this.onSettings=onSettings;this.session=null;this.initialized=false;this.dirty=false;this.offset=0;this.busy=false; }
+  constructor({onProcess,onSettings}) {
+    this.onProcess=onProcess;
+    this.onSettings=onSettings;
+    this.session=null;
+    this.initialized=false;
+    this.dirty=false;
+    this.offset=0;
+    this.busy=false;
+    this.browserRequest=0;
+  }
   async init() {
     if (this.initialized) return;
     this.initialized=true;
@@ -52,6 +71,39 @@ export class ExpansionWorkspace {
       <section class="page-card expansion-controls"><h2>任务进度</h2><div id="expansion-progress" aria-live="polite">生成并确认策略后开始。</div><div id="expansion-actions" class="inline-actions"></div><button id="expansion-process" class="button secondary full">前往文献处理 ↗</button></section></aside>
       <div class="expansion-main"><section class="page-card"><h2>检索策略</h2><p class="help">确认前只规划策略，不检索或下载。可编辑范围与各组查询。</p><div id="expansion-strategy">在左侧描述你的需求。</div></section><section class="page-card"><h2>下载结果</h2><div id="expansion-results" aria-live="polite"></div></section><section class="page-card"><div class="section-heading"><h2>候选与筛选理由</h2><span id="expansion-candidate-count" class="tag"></span></div><p class="help">相关性来自标题和摘要筛选，不代表已完成全文核读。</p><div id="expansion-candidates"></div><div class="inline-actions"><button id="expansion-prev" class="button secondary">上一页</button><button id="expansion-next" class="button secondary">下一页</button></div></section><details class="page-card"><summary>检索记录与来源状态</summary><div id="expansion-log"></div></details></div></div>`;
     const liveRoot=el('section');liveRoot.id='expansion-live';root.querySelector('.page-heading').after(liveRoot);
+    this.scope=typeMenu('检索资料类型');
+    this.scope.id='expansion-scope';
+    const scopeLabel=el('label','','检索资料类型');
+    scopeLabel.htmlFor=this.scope.id;
+    this.scopeHelp=el('p','help');
+    const count=$('expansion-count'),hint=count.nextElementSibling;
+    const defaultHint=hint.textContent;
+    this.updateLookup=()=>{
+      const kind=lookupHint($('expansion-prompt').value);
+      const chapters=kind==='ISBN'&&this.scope.value==='chapter';
+      const single=!!kind&&!chapters;
+      if(single!==count.readOnly){
+        if(single)this.topicCount=count.value;
+        count.readOnly=single;
+        count.value=single?'1':this.topicCount||'10';
+      }
+      count.labels[0].textContent=single?'指定资料数量':chapters?'最多下载章节数':'新增下载篇数';
+      hint.textContent=single?'仅查找指定的 1 条记录，已有正文会直接复用。':
+        chapters?'只查找这个 ISBN 所属的章节。可在候选列表中逐章勾选。':defaultHint;
+      $('expansion-create').textContent=kind?'核对指定文献':'生成检索策略';
+    };
+    $('expansion-prompt').addEventListener('input',this.updateLookup);
+    this.scope.onchange=()=>{
+      this.scopeHelp.textContent=({
+        book:'可输入书名、专业主题或单个 ISBN。整书以版本为单位，目录与样章不计入下载。',
+        chapter:'可输入章节主题或所属图书的 ISBN。优先从本机同版整书定位，按章核验题名、DOI 和页码。',
+        thesis:'检索学位论文。无 DOI 的公开学位论文可按机构库和封面核验。',
+        article:'只检索期刊及会议论文，包括综述。'
+      })[this.scope.value]||'可直接输入一个 ISBN、DOI 或 EPrints 机构库链接，核对后再下载。';
+      this.updateLookup();
+    };
+    this.scope.onchange();
+    $('expansion-form').querySelector('h2').after(scopeLabel,this.scope,this.scopeHelp);
     const accessRoot=el('section','page-card expansion-access');accessRoot.id='expansion-access';accessRoot.hidden=true;root.querySelector('.expansion-main').prepend(accessRoot);
     this.accessPanel=new ExpansionAccessPanel(accessRoot,this);
     const main=root.querySelector('.expansion-main');
@@ -59,6 +111,15 @@ export class ExpansionWorkspace {
     this.recent.append(el('h2','','最近的扩充任务'),el('p','help','正在读取任务记录…'));main.prepend(this.recent);
     this.resultSection=$('expansion-results').closest('section');
     this.candidateSection=$('expansion-candidates').closest('section');
+    this.kindFilter=typeMenu('筛选候选资料类型','all',true);
+    this.kindFilter.id='expansion-kind-filter';
+    this.kindFilter.onchange=()=>action(this.kindFilter,async()=>{
+      if(!this.session)return;
+      try{await this.load(this.session.id,false,0,this.kindFilter.value);}
+      finally{this.kindFilter.value=this.session?.kind||'all';}
+    });
+    this.candidateSection.querySelector('.section-heading').after(this.kindFilter);
+    this.candidateSection.querySelector('.help').textContent='按资料类型查看全部分页。题录初筛只用于选择下载，引用时请核对全文。';
     this.strategySection=$('expansion-strategy').closest('section');
     this.strategySection.classList.add('expansion-strategy');
     this.strategyToggle=el('button','text-button','展开策略');this.strategyToggle.type='button';
@@ -71,22 +132,31 @@ export class ExpansionWorkspace {
     this.resultFilter.onchange=()=>this.renderResults(this.session,true);
     this.resultSection.querySelector('h2').append(this.resultFilter);
     this.header=root.querySelector('.page-heading .muted');this.updateSections(null);
+    this.guide=new ExpansionGuide(this);
+    main.prepend(this.guide.root);
+    $('expansion-history').before(this.guide.toggle,recoveryButton());
     this.live=new ExpansionProgress(liveRoot,()=>this.poll().catch(()=>{}));
     $('expansion-form').onsubmit=event=>{event.preventDefault(); action($('expansion-create'),()=>this.create());};
     $('expansion-process').onclick=()=>action(null,()=>this.onProcess(this.session));
     const connection=el('section','page-card expansion-browser');connection.id='expansion-browser';
-    connection.append(el('h2','','开始前：浏览器连接'),el('p','help','每次开始联网检索前，请先手动检查 Edge 连接。生成策略和保存修改不要求连接。'));
+    this.preferredBrowser=recalled('expansion-browser',null);
+    const choose=id=>this.chooseBrowser(id);
+    this.picker=browserPicker(choose);
+    connection.append(el('h2','','浏览器连接'),this.picker.label);
     const message=el('p','help');message.id='expansion-browser-message';message.setAttribute('role','status');connection.append(message);
     const buttons=el('div','inline-actions');
     for(const [id,label,callback] of [
-      ['expansion-browser-connect','手动连接 Edge',()=>this.connectBrowser(false)],
+      ['expansion-browser-connect','连接浏览器',()=>this.connectBrowser(false)],
       ['expansion-browser-reconnect','重新连接',()=>this.connectBrowser(true)],
-      ['expansion-browser-refresh','刷新连接状态',()=>this.refreshBrowser()],
-      ['expansion-browser-settings','浏览器连接设置 ↗',()=>this.onBrowser?.()]
-    ]){const button=el('button','button secondary',label);button.id=id;button.onclick=()=>action(button,callback);buttons.append(button);}
+      ['expansion-browser-disconnect','断开连接',()=>this.disconnectBrowser()],
+      ['expansion-browser-refresh','刷新连接状态',()=>this.refreshBrowser(true)]
+    ]){const button=el('button','button secondary',label);button.id=id;button.type='button';button.onclick=()=>action(null,callback);buttons.append(button);}
+    this.accessHint=el('p','help');
+    connection.append(this.accessHint);
     connection.append(buttons);$('expansion-form').after(connection);
-    this.startPrompt=new BrowserStartPrompt({refresh:()=>this.refreshBrowser(),connect:()=>this.connectBrowser(false)});
-    this.renderConnection();this.refreshBrowser().catch(()=>notice('浏览器状态暂时无法读取，可手动刷新；仍可先编辑检索策略。',true));
+    this.startPrompt=new BrowserStartPrompt({refresh:()=>this.refreshBrowser(true),connect:()=>this.connectBrowser(false),
+      disconnect:()=>this.disconnectBrowser(),choose});
+    this.renderConnection();this.refreshBrowser(true).catch(()=>notice('浏览器状态暂时无法读取，可手动刷新；仍可先编辑检索策略。',true));
     $('expansion-history').onchange=()=>action(null,async()=>{
       if(this.dirty&&!window.confirm('切换任务将放弃未保存的策略修改。继续切换？')){$('expansion-history').value=this.session.id;return;}
       if ($('expansion-history').value) await this.load($('expansion-history').value,true);
@@ -106,13 +176,16 @@ export class ExpansionWorkspace {
     const id=s?.id;
     const editable=['strategy_review','needs_input','round_strategy_review','planning','round_planning'].includes(s?.phase);
     this.header.textContent=s?.prompt||'输入研究需求，确认策略后选择候选文献。';
-    this.recent.hidden=!!s;
+    this.recent.hidden=!!s||!!(this.guide&&!this.guide.root.hidden&&!this.knownSessions?.length);
     this.strategySection.hidden=!s;
     this.resultSection.hidden=!s?.results?.length;
     this.candidateSection.hidden=!s?.candidate_total;
     $('expansion-log').closest('details').hidden=!s?.source_log?.length;
-    $('expansion-progress').closest('section').hidden=!s;
-    this.strategySection.querySelector('.help').hidden=!editable;
+    const awaiting=s?.phase==='strategy_review';
+    $('expansion-progress').closest('section').hidden=!s||awaiting;
+    this.strategySection.querySelector('.help').hidden=!editable||!!s?.lookup;
+    this.strategySection.querySelector('h2').firstChild.textContent=s?.lookup&&awaiting?'核对指定文献':'检索策略';
+    this.strategySection.classList.toggle('confirming',awaiting);
     this.strategyToggle.hidden=editable;
     if(this.sectionID!==id||this.wasEditable!==editable)this.showStrategy(editable);
     if(this.sectionID!==id){this.resultFilter.value='all';this.resultKey=null;this.offset=s?.offset||0;}
@@ -144,6 +217,7 @@ export class ExpansionWorkspace {
     this.knownSessions.forEach(s=>select.append(new Option(`${phases[s.phase]||s.phase} · ${s.counts.success}/${s.target_count} · ${s.prompt.slice(0,38)}`,s.id)));
     select.value=selected;
     this.renderRecent();
+    this.guide.firstVisit(!!this.knownSessions.length||!!new URLSearchParams(location.search).get('expansion'));
   }
   renderRecent(){
     this.recent.replaceChildren();
@@ -165,7 +239,8 @@ export class ExpansionWorkspace {
   async create(strategy=null) {
     const prompt=$('expansion-prompt').value.trim(), target_count=Number($('expansion-count').value);
     if(!prompt||!Number.isSafeInteger(target_count)||target_count<1) throw Error('请填写研究需求和正整数篇数。');
-    const body={prompt,target_count,strategy};
+    const document_scope=strategy ? strategy.document_scope||'all' : this.scope?.value||'all';
+    const body={prompt,target_count,strategy,document_scope};
     const key=JSON.stringify(body);
     if(this.createKey!==key) {this.createKey=key;this.requestID=crypto.randomUUID();}
     this.creating=true;const epoch=this.loadEpoch=(this.loadEpoch||0)+1;
@@ -173,19 +248,25 @@ export class ExpansionWorkspace {
       const session=await readerAPI('/expansions',{method:'POST',body:{...body,request_id:this.requestID}});
       if(epoch!==this.loadEpoch)return;
       this.session=session;syncExpansionRoute(session.id);
+      this.guide?.show(false);
     }finally{this.creating=false;}
     this.requestID=null;this.createKey=null;this.dirty=false;this.offset=0;
     this.render(true);await this.history();
   }
-  async load(id,force=false,offset=force?0:this.offset) {
+  async load(id,force=false,offset=force?0:this.offset,kind=force?'all':this.session?.kind||'all') {
     const epoch=this.loadEpoch=(this.loadEpoch||0)+1;
-    if(force||offset!==this.offset)this.selecting=true;
+    if(force||offset!==this.offset||kind!==this.session?.kind)this.selecting=true;
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
     try{
-      const session=await readerAPI('/expansions/'+encodeURIComponent(id)+'?offset='+offset,{signal:controller.signal});
+      const params=new URLSearchParams({offset,kind});
+      const session=await readerAPI('/expansions/'+encodeURIComponent(id)+'?'+params,{signal:controller.signal});
       if(epoch!==this.loadEpoch)return;
       this.offset=session.offset??offset;this.session=session;syncExpansionRoute(session.id);this.live?.received();
-      if(force)this.recent?.replaceChildren();
+      if(force){
+        this.recent?.replaceChildren();
+        if(this.guide&&!this.guide.root.hidden)this.guide.show(false);
+        if(session.lookup&&!$('expansion-prompt').value.trim())this.fillLookup(session);
+      }
       $('expansion-history').value=id;this.render(force);
       if(this.connectionNeeded())await this.refreshBrowser();
     }catch(error){
@@ -195,34 +276,111 @@ export class ExpansionWorkspace {
     finally{clearTimeout(timer);if(epoch===this.loadEpoch)this.selecting=false;}
   }
   connectionNeeded() { return this.session?.phase==='waiting_user'&&(this.session.results||[]).some(r=>r.status==='waiting_user'&&connectionErrors.has(r.error)); }
+  focusBrowser() {
+    $('expansion-browser').scrollIntoView({block:'center'});
+    const picker = this.picker;
+    const focus = !picker.label.hidden && !picker.select.disabled ? picker.select : $('expansion-browser-refresh');
+    focus.focus({preventScroll:true});
+  }
+  chooseBrowser(id) {
+    if (this.browserBusy || browserControls(this.browserState).active) return;
+    const options = this.browserState?.options;
+    if (!options?.browsers.some(choice=>choice.id===id && choice.available)) return;
+    this.preferredBrowser = id;
+    remember('expansion-browser',id);
+    this.setBrowser({...this.browserState,error:null}, options);
+  }
+  setBrowser(state, options = this.browserState?.options) {
+    this.browserState=browserSelection(state,options,this.preferredBrowser);
+    this.renderConnection();
+    this.startPrompt?.update(this.browserState);
+  }
   renderConnection() {
     const panel=$('expansion-browser');if(!panel)return;
     panel.hidden=false;
     const state=this.browserState||{status:'disconnected'},status=state.status;
-    const message=status==='connected'?(this.connectionNeeded()?'浏览器已连接，可以继续原任务。':'浏览器已连接。核对检索策略后即可开始；无需重复连接。'):status==='connecting'?'正在连接 Edge，尚未打开论文或登录页面。如果 Edge 显示授权提示，请允许本次连接；最多等待 15 分钟。':status==='disabled'?'校园浏览器通道未启用，请先到校园浏览器设置中启用。':connectionMessages[state.error]||'开始联网检索前，请先打开 Edge，再点击“手动连接 Edge”，并在浏览器中允许连接。';
-    $('expansion-browser-message').textContent=message;
-    $('expansion-browser-connect').textContent=this.connectionNeeded()?'连接并继续原任务':status==='connected'?'已连接':'手动连接 Edge';
-    $('expansion-browser-connect').disabled=!!this.browserBusy||['connecting','disabled'].includes(status)||(status==='connected'&&!this.connectionNeeded());
-    $('expansion-browser-reconnect').disabled=!!this.browserBusy||!!state.busy||status==='disabled';
-    $('expansion-browser-reconnect').hidden=!state.error&&status!=='connecting';
-    $('expansion-browser-refresh').disabled=!!this.browserBusy;
+    const {message,name,active,unavailable}=browserControls(state);
+    this.picker?.render(state,!!this.browserBusy);
+    $('expansion-browser-message').textContent=this.browserBusy?'正在更新连接…':this.browserState?message:'正在检查本机浏览器…';
+    if (this.accessHint) {
+      this.accessHint.textContent = state.scihub_fallback ? '学校通道未取得有效 PDF 时自动尝试 Sci-Hub。' :
+        state.can_search_without_browser && !active ? '可以暂不连接，先检索并尝试获取公开全文。' :
+        active ? '如需切换浏览器，请先断开连接。' : '';
+      this.accessHint.hidden=!this.accessHint.textContent;
+    }
+    const connect=$('expansion-browser-connect');
+    connect.textContent=this.connectionNeeded()?'连接并继续原任务':'手动连接 '+name;
+    connect.hidden=active&&!(status==='connected'&&this.connectionNeeded());
+    connect.disabled=!!this.browserBusy||!this.browserState||unavailable||status==='unknown'||!!state.busy;
+    const disconnect=$('expansion-browser-disconnect');
+    disconnect.hidden=!active;
+    disconnect.disabled=!!this.browserBusy||!!state.busy;
+    $('expansion-browser-reconnect').disabled=!!this.browserBusy||!!state.busy||unavailable;
+    $('expansion-browser-reconnect').hidden=(!state.error&&status!=='connecting')||status==='unknown'||unavailable;
+    $('expansion-browser-refresh').disabled=!!this.browserBusy||!!this.scanningBrowsers;
   }
-  async refreshBrowser() {
+  async refreshBrowser(scan=false) {
     if(this.browserBusy)return this.browserState;
-    try{this.browserState=await api('/browser/status');}
-    catch(error){this.browserState={status:'unknown',error:'browser_status_unavailable'};this.renderConnection();this.startPrompt?.update(this.browserState);throw error;}
-    this.renderConnection();this.startPrompt?.update(this.browserState);
+    if(!scan&&this.scanningBrowsers)return this.browserState;
+    const request=++this.browserRequest;
+    this.scanningBrowsers=scan;
+    this.renderConnection();
+    try{
+      const [state,options]=await Promise.all([
+        api('/browser/status'),
+        scan?api('/browser/options').catch(error=>{
+          if(error.status===404)return null;
+          throw error;
+        }):this.browserState?.options
+      ]);
+      if(request!==this.browserRequest)return this.browserState;
+      this.setBrowser(state,options);
+    }catch(error){
+      if(request!==this.browserRequest)return this.browserState;
+      this.setBrowser({status:'unknown',error:'browser_status_unavailable'});
+      throw error;
+    }finally{
+      if(request===this.browserRequest){this.scanningBrowsers=false;this.renderConnection();}
+    }
     await this.resumeConnected();
     return this.browserState;
   }
+  async disconnectBrowser() {
+    if(this.browserBusy)return this.browserState;
+    this.resumeAfterConnection=null;
+    this.browserRequest++;
+    this.browserBusy=true;this.scanningBrowsers=false;this.renderConnection();
+    try{
+      const current=await api('/browser/status');
+      if(current.busy)throw Error('浏览器正在执行任务，请等待当前操作完成后再断开。');
+      const state=await api('/browser/disconnect',{method:'POST'});
+      this.setBrowser({...state,scihub_fallback:current.scihub_fallback});
+      return this.browserState;
+    }finally{this.browserBusy=false;this.renderConnection();}
+  }
   async connectBrowser(reconnect) {
     if(this.browserBusy)return this.browserState;
+    this.browserRequest++;
+    this.scanningBrowsers=false;
     this.browserBusy=true;this.resumeAfterConnection=this.connectionNeeded()&&!this.startPrompt?.open?this.session.id:null;this.renderConnection();
     try{
       let state=await api('/browser/status');
+      const browser=this.browserState?.selected?.id;
+      const fallback=state.scihub_fallback;
       if(reconnect&&state.busy)throw Error('浏览器正在执行任务，请等待当前操作完成后再重新连接。');
+      if(browser&&state.browser&&state.browser!==browser&&browserControls(state).active){
+        this.setBrowser(state);
+        throw Error('当前连接已变化，请确认浏览器或断开后重新选择。');
+      }
       if(reconnect&&state.status!=='disabled')state=await api('/browser/disconnect',{method:'POST'});
-      this.browserState=['connected','connecting','disabled'].includes(state.status)?state:await api('/browser/connect',{method:'POST'});
+      if(!browserControls(state).active&&(browser||state.status!=='disabled')){
+        state=await api('/browser/connect',{method:'POST',body:browser?{browser}:undefined});
+      }
+      this.setBrowser({...state,scihub_fallback:fallback});
+      if(!browserControls(state).active)this.resumeAfterConnection=null;
+    }catch(error){
+      this.resumeAfterConnection=null;
+      throw error;
     }finally{this.browserBusy=false;this.renderConnection();}
     await this.resumeConnected();
     this.startPrompt?.update(this.browserState);return this.browserState;
@@ -251,6 +409,43 @@ export class ExpansionWorkspace {
     if(['year_from','year_to','target_count'].includes(key)){input.type='number';input.step='1';input.min=key==='target_count'?'1':'1000';if(key!=='target_count')input.max='9999';}
     row.append(l,input);form.append(row);return input;
   }
+  fillLookup(s) {
+    this.scope.value=s.strategy.document_scope||'all';
+    $('expansion-prompt').value=s.prompt;
+    this.scope.onchange();
+    $('expansion-count').value=s.target_count;
+  }
+  renderIdentifier(root,s,editable) {
+    const type={isbn:'ISBN',doi:'DOI',eprints:'机构库记录'}[s.lookup.kind];
+    const material=typeMenu('资料范围',s.strategy.document_scope||'all');
+    root.append(el('strong','',type+' · '+s.lookup.value),
+      el('p','help',material.selectedOptions[0].textContent+' · 目标 '+s.target_count+' 条。按指定标识查找，核验全文后才计入新增。'));
+    if(!editable)return;
+    const confirm=el('button','button primary','确认并获取题录');
+    confirm.type='button';confirm.id='expansion-confirm';
+    confirm.onclick=()=>action(confirm,async()=>{
+      if(this.selecting||this.saving)return;
+      this.saving=true;
+      const epoch=this.loadEpoch=(this.loadEpoch||0)+1;
+      try{
+        const publicLookup=s.access_policy&&(s.lookup.kind==='eprints'||s.strategy.document_scope==='book');
+        if(!publicLookup&&!await this.startPrompt.ask('确认并获取题录'))return;
+        if(this.loadEpoch!==epoch)return;
+        const result=await readerAPI('/expansions/'+encodeURIComponent(s.id)+'/confirm',{
+          method:'POST',body:{expected_revision:s.revision}
+        });
+        if(epoch!==this.loadEpoch)return;
+        this.session=result;this.render(true);await this.history();
+      }finally{this.saving=false;}
+    });
+    const edit=el('button','text-button','修改检索内容');
+    edit.type='button';
+    edit.onclick=()=>{
+      this.fillLookup(s);
+      this.clear();$('expansion-prompt').focus();
+    };
+    const controls=el('div','inline-actions');controls.append(confirm,edit);root.append(controls);
+  }
   renderStrategy(force=false) {
     const s=this.session,root=$('expansion-strategy');
     if(!s){root.textContent='在左侧描述你的需求。';return;}
@@ -259,8 +454,15 @@ export class ExpansionWorkspace {
     const key=s.id+':'+s.revision+':'+editable;
     if(!force&&this.strategyKey===key)return;
     this.strategyKey=key;this.dirty=false;root.replaceChildren();
+    if(s.lookup&&s.phase!=='round_strategy_review')return this.renderIdentifier(root,s,editable);
     const form=el('form','expansion-strategy-form'),fieldset=el('fieldset');fieldset.disabled=!editable;
     const plan=s.phase==='round_strategy_review'?s.round_proposal:s.strategy;
+    const material=el('div','expansion-field');
+    const scope=typeMenu('策略资料类型',plan.document_scope||'all');
+    scope.id='expansion-strategy-scope';scope.name='document_scope';
+    const scopeLabel=el('label','','策略资料类型');scopeLabel.htmlFor=scope.id;
+    material.append(scopeLabel,scope,el('p','help','单独检索整书、章节或学位论文时，缺摘要的记录可按完整题名和题录初筛。全部类型模式下可在筛选后手动选取。'));
+    fieldset.append(material);
     this.field(fieldset,'research_object','研究对象',plan.research_object);
     const labels={questions:'关注问题',required_conditions:'必须满足的条件',optional_directions:'可选探索方向',keywords_zh:'中文关键词',keywords_en:'英文关键词',synonyms:'同义词 / 术语变体',scope_in:'纳入范围',scope_out:'排除范围',exclude_terms:'精确排除词（逐行）',inferred_assumptions:'待你核对的范围推断'};
     for(const [key,label] of Object.entries(labels))this.field(fieldset,key,label+'（每行一项）',plan[key]);
@@ -280,7 +482,7 @@ export class ExpansionWorkspace {
       form.oninput=()=>{this.dirty=true;};form.onsubmit=e=>e.preventDefault();
     }else{
       const reuse=el('button','button secondary','沿用策略创建新任务');reuse.type='button';
-      reuse.onclick=()=>action(reuse,async()=>{$('expansion-prompt').value=s.prompt;$('expansion-count').value=s.target_count;await this.create(plan);});form.append(reuse);
+      reuse.onclick=()=>action(reuse,async()=>{this.fillLookup({...s,strategy:plan});await this.create(plan);});form.append(reuse);
     }
     root.append(form);
   }
@@ -303,6 +505,7 @@ export class ExpansionWorkspace {
         plan[key]=Array.isArray(plan[key])?lines(input.value):key.startsWith('year_')?(input.value?Number(input.value):null):input.value.trim();
       }
       plan.include_background=form.elements.namedItem('include_background').checked;
+      plan.document_scope=form.elements.namedItem('document_scope').value;
       plan.queries=[...$('expansion-query-editor').children].map(row=>({id:row.dataset.queryId,...Object.fromEntries([...row.querySelectorAll('textarea')].map(i=>[i.name,i.value.trim()]))}));
       const target_count=Number(form.elements.namedItem('target_count').value);
       if(!plan.queries.length||plan.queries.some(q=>!q.purpose||!q.query_en)||!Number.isSafeInteger(target_count)||target_count<1)throw Error('至少保留一组完整检索分支，并填写正整数篇数。');
@@ -328,7 +531,7 @@ export class ExpansionWorkspace {
     const s=this.session,progress=$('expansion-progress'),actions=$('expansion-actions');actions.replaceChildren();
     this.updateSections(s);
     this.accessPanel?.render(s);
-    this.live?.render(s);
+    this.live?.render(s?.phase==='strategy_review'?null:s);
     if(!s){progress.textContent='生成并确认策略后开始。';this.strategyKey=null;this.candidateKey=null;this.renderStrategy(true);this.renderConnection();$('expansion-results').replaceChildren();$('expansion-candidates').replaceChildren();return;}
     progress.replaceChildren(el('strong','',phases[s.phase]||s.phase));
     if(s.phase==='cancelled'){
@@ -342,7 +545,16 @@ export class ExpansionWorkspace {
       el('p','help',`已有正文 ${s.counts.existing} · 失败 ${s.counts.failed} · 待下载 ${s.counts.reserved}`),
       el('p','help',`第 ${s.round||1} 轮 · 筛选 ${s.limits.candidates==null?`${s.used.candidates} 篇（不设上限）`:`${s.used.candidates}/${s.limits.candidates}`} · 下载尝试 ${s.used.attempts}/${s.limits.attempts} · 元数据请求 ${s.limits.requests==null?`${s.used.requests} 次（不设上限）`:`${s.used.requests}/${s.limits.requests}`}`));
     const discovery=s.discovery_progress;
-    if(discovery&&s.phase==='discovering'){
+    if(s.active_transfer){
+      const t=s.active_transfer, paper=s.results?.find(r=>r.paper_id===t.paper_id);
+      progress.append(el('p','transfer-now','正在接收正文　'+(t.received_bytes/1048576).toFixed(2)+' MB　'+(paper?.title||t.paper_id)));
+    }
+    if(s.related){
+      progress.append(el('p','help','范围已锁定为引文追溯所选论文。已有正文会跳过，失败不补入未选论文，也不会启动解读。'));
+      actions.append(el('button','text-button','回到引文追溯'));
+      actions.lastElementChild.onclick=()=>document.dispatchEvent(new CustomEvent('citation-open',{detail:{id:s.related.seed}}));
+    }
+    if(discovery&&!s.related&&s.phase==='discovering'){
       const initial=discovery.initial_done<discovery.initial_total;
       progress.append(el('p','help',initial?`首轮检索 ${discovery.initial_done}/${discovery.initial_total} 路，已找到 ${discovery.found} 篇候选。完成首轮后筛选相关性，通过后自动下载。`:`已找到 ${discovery.found} 篇候选，已筛选 ${discovery.screened} 篇；正在安排下一批筛选或下载。`));
     }
@@ -354,17 +566,19 @@ export class ExpansionWorkspace {
     if(s.retry_at)progress.append(el('p','help','下次来源重试：'+new Date(s.retry_at*1000).toLocaleString()));
     const allowed=['planning','discovering','screening','downloading','waiting_sources','opening_platforms','round_planning'].includes(s.phase)?[['pause','暂停'],['cancel','取消']]:
       ['paused','waiting_user','failed'].includes(s.phase)?[['resume','继续原任务'],['cancel','取消']]:s.phase==='partial'?[['continue','继续补检一轮'],['cancel','取消']]:[];
-    for(const [cmd,label] of allowed){if(cmd==='continue'&&s.access_policy)continue;const button=el('button','button secondary',label);button.onclick=()=>action(button,()=>this.control(cmd,s));actions.append(button);}
+    for(const [cmd,label] of allowed){if(cmd==='continue'&&(s.access_policy||s.related))continue;const button=el('button','button secondary',label);button.onclick=()=>action(button,()=>this.control(cmd,s));actions.append(button);}
     if(s.phase==='waiting_user'&&!legacySourceWait){
       const modelIssue=String(s.error||'').includes('CODEX'),help=el('button','text-button',modelIssue?'模型登录与设置 ↗':'校园浏览器设置 ↗');
-      help.onclick=()=>modelIssue?this.onSettings?.():this.onBrowser?.();actions.append(help);
+      help.onclick=()=>modelIssue?this.onSettings?.():this.focusBrowser();actions.append(help);
     }
     this.renderStrategy(force);
     this.renderConnection();
     this.renderResults(s);
-    $('expansion-candidate-count').textContent=s.candidate_total?`${this.offset+1}–${this.offset+s.candidates.length} / ${s.candidate_total} 篇`:'0 篇';
+    const filtered=s.filtered_total??s.candidate_total;
+    filterCounts(this.kindFilter,s);
+    $('expansion-candidate-count').textContent=filtered?`${this.offset+1}–${this.offset+s.candidates.length} / ${filtered} 条`:'0 条';
     this.renderCandidates(s);
-    $('expansion-prev').disabled=this.offset===0;$('expansion-next').disabled=this.offset+s.candidates.length>=s.candidate_total;
+    $('expansion-prev').disabled=this.offset===0;$('expansion-next').disabled=this.offset+s.candidates.length>=filtered;
     const log=$('expansion-log');log.replaceChildren();
     for(const row of [...s.source_log].reverse()){
       const cause=String(row.error||'').split(': ').pop();
@@ -376,6 +590,41 @@ export class ExpansionWorkspace {
       log.append(el('p','help',`${row.provider} · ${row.query} · ${detail}`));
     }
   }
+  retryRows(s,rows,button){
+    return action(button,async()=>{
+      if(!rows.length || !await this.startPrompt.ask('已检查，重试下载'))return;
+      if(this.session?.id!==s.id||this.session.revision!==s.revision)throw Error('任务已切换，请重新核对候选。');
+      const key=JSON.stringify(['retry',s.id,s.revision,rows.map(r=>[r.paper_id,r.job_id])]);
+      await this.accessPanel.apply('retry-downloads',{expected_revision:s.revision,paper_ids:rows.map(r=>r.paper_id),request_id:this.accessPanel.requestID(key)},s.id);
+    });
+  }
+  relatedBookLookup(item,row){
+    if(!['book','chapter'].includes(row.work_kind)||!Array.isArray(row.isbns)||!row.isbns.length)return;
+    const numbers=row.isbns.filter(code=>/^97[89]\d{10}$/.test(code));
+    if(!numbers.length)return;
+    const next=row.work_kind==='chapter'?'book':'chapter';
+    const label=next==='book'?'查找所属整书':'查找本书章节';
+    const find=el('button','text-button',label);
+    find.type='button';
+    let choice;
+    if(numbers.length>1){
+      choice=el('select');
+      choice.setAttribute('aria-label',label+'使用的 ISBN');
+      for(const isbn of numbers)choice.append(new Option('ISBN '+isbn,isbn));
+      item.append(choice);
+    }else find.title='ISBN '+numbers[0];
+    find.onclick=()=>{
+      const isbn=choice?.value||numbers[0];
+      const draft=$('expansion-prompt').value.trim();
+      if(draft&&draft!==this.session?.prompt&&lookupHint(draft)!=='ISBN'&&
+         !window.confirm('替换新检索框中尚未提交的文字？'))return;
+      this.fillLookup({prompt:'ISBN '+isbn,target_count:next==='book'?1:10,strategy:{document_scope:next}});
+      $('expansion-prompt').focus();
+      $('expansion-form').scrollIntoView({block:'start'});
+      notice('已填入 ISBN。核对后可新建检索，当前任务会保留在历史记录中。');
+    };
+    item.append(find);
+  }
   renderResults(s,force=false){
     const key=JSON.stringify([s.id,s.phase,s.results]);
     if(!force&&this.resultKey===key)return;
@@ -384,44 +633,142 @@ export class ExpansionWorkspace {
     const filter=this.resultFilter.value;
     const rows=s.results.filter(row=>filter==='all'||filter===row.status);
     if(!rows.length)results.append(el('p','muted','当前筛选没有结果。'));
+    const eligible=rows.filter(row=>row.retryable_in_session);
+    const capacity=Math.min(10,eligible.length,s.remaining||0);
+    const checks=new Map(), chosen=new Set();
+    const retrySelected=el('button','primary','重试所选');
+    function sync(){
+      for(const [id,check] of checks){
+        check.checked=chosen.has(id);check.disabled=!check.checked&&chosen.size>=capacity;
+      }
+      retrySelected.disabled=!chosen.size;retrySelected.textContent='重试所选（'+chosen.size+'）';
+    }
+    if(eligible.length>1&&capacity){
+      const bar=el('div','expansion-retry-bar');
+      const all=el('button','text-button',eligible.length===capacity?'全选失败项':'选前 '+capacity+' 篇');
+      const none=el('button','text-button','清空选择');
+      for(const b of [all,none,retrySelected])b.type='button';
+      all.onclick=()=>{chosen.clear();eligible.slice(0,capacity).forEach(r=>chosen.add(r.paper_id));sync();};
+      none.onclick=()=>{chosen.clear();sync();};
+      retrySelected.onclick=()=>this.retryRows(s,eligible.filter(r=>chosen.has(r.paper_id)),retrySelected);
+      bar.append(el('span','help','先复核本机文件，再尝试下载。每批最多 '+capacity+' 篇。'),all,none,retrySelected);
+      results.append(bar);
+    }
     for(const row of rows){
       const item=el('article','expansion-paper');
+      if(eligible.length>1&&capacity&&row.retryable_in_session){
+        const label=el('label','expansion-retry-check'),check=el('input');check.type='checkbox';
+        check.setAttribute('aria-label','重试 '+row.title);
+        check.onchange=()=>{if(check.checked)chosen.add(row.paper_id);else chosen.delete(row.paper_id);sync();};
+        checks.set(row.paper_id,check);label.append(check,'选择重试');item.append(label);
+      }
       const wait=row.status==='waiting_user'?waitInfo(row):null;
       const connectionLost=connectionErrors.has(row.error);
       const label=row.error==='publisher_or_campus_access_required'?'来源暂不可用':row.status==='waiting_user'&&connectionLost?'等待浏览器连接':wait?wait[0]:outcomes[row.status]||row.status;
-      item.append(el('strong','',row.title),el('span','tag '+row.status,label));
-      if(row.error)item.append(el('p','help',connectionLost?'浏览器尚未连接；这不是机构登录提示。':wait?wait[1]:downloadErrors[row.error]||row.error));
+      item.append(el('strong','',row.title),el('span','tag '+row.status,row.round_invalid?'文献无效（仅本轮）':label));
+      const challenge=row.attempts?.find(a=>a.provider==='sci-hub-search-skill'&&a.error==='captcha');
+      if(row.round_invalid)item.append(el('p','help',challenge?
+        'Sci-Hub 要求人工验证，无法核验全文。本轮已跳过并保留题录。':
+        '暂未取得核验通过的正文，已跳过并保留题录。'));
+      else if(row.error)item.append(el('p','help',connectionLost?'浏览器尚未连接；这不是机构登录提示。':wait?wait[1]:downloadErrors[row.error]||row.error));
+      if(row.provider==='local_recheck'&&row.status==='success')item.append(el('p','help','本机 PDF 已复核并入库。'));
+      if(row.oa_recovered&&row.status==='success')item.append(el('p','help','已从开放来源补齐并核验正文。'));
+      if(['book','chapter','thesis'].includes(row.work_kind))item.append(el('p','help',publicationLine(row)));
+      const proof=proofSummary(row);
+      if(proof)item.append(el('p','help',proof));
+      if(row.attempts?.length&&(row.status==='failed'||row.attempts.some(a=>a.provider==='sci-hub-search-skill'))){
+        const until=Math.max(0,...row.attempts.flatMap(a=>(a.events||[]).map(e=>Number(e.blocked_until)||0)));
+        if(until*1000>Date.now()&&row.status==='failed')item.append(el('p','help','部分来源正在限流，建议 '+new Date(until*1000).toLocaleString()+' 后重试。'));
+        const details=el('details'),ok=row.provider==='sci-hub-search-skill'&&row.status==='success';
+        details.append(el('summary','',ok?'Sci-Hub 已取得并核验正文':'查看各下载来源的结果'));
+        const reasons={library_no_permission:'学校无全文权限',browser_connection_required:'校园浏览器未连接',
+          browser_disconnected:'校园浏览器连接中断',browser_operation_timeout:'校园浏览器响应超时',
+          captcha:'需要人工验证',access_required:'来源要求验证',not_found:'未找到全文',not_pdf:'返回内容不是 PDF',
+          title_not_unique:'题名无法唯一对应 DOI',title_mismatch:'题名不符',tls_error:'证书校验未通过',
+          network_error:'网络请求失败',dns_unavailable:'无法解析来源地址',destination_rejected:'跳转地址未获准',
+          file_too_large:'文件超出限制',local_write_failed:'本机保存失败',empty_file:'未返回 PDF',
+          conflicting_publication_doi:'出版信息与正文 DOI 冲突',unreadable_pdf:'文件损坏或已加密',
+          repository_checksum_mismatch:'公开仓储校验未通过，已弃用此文件',
+          suspicious_pdf:'疑似预览页，未作为全文收录',browser_action_required:'返回网页，尚未取得 PDF',
+          worker_unavailable:'下载组件未就绪',worker_failed:'下载组件中断',non_public_destination:'来源地址不适用公开下载'};
+        for(const a of row.attempts){
+          const names={repository:'机构库公开全文',openalex_oa:'OpenAlex 开放全文',semantic_scholar:'Semantic Scholar',europepmc:'Europe PMC',pmc:'PubMed Central',direct_url:'题录中的全文链接',local_recheck:'本机复核',unpaywall:'Unpaywall',elsevier_api:'Elsevier'};
+          const key=a.provider?.replace('scansci-pdf:','');
+          const source=a.provider==='sci-hub-search-skill'?'Sci-Hub':a.provider?.startsWith('authorized_browser:')?'学校浏览器':names[key]||key||'原有来源';
+          const reason=a.status==='success'?'核验通过':reasons[a.error]||downloadErrors[a.error]||(a.status==='waiting_user'?'需要登录或验证':a.error||'未能取得正文');
+          const via=a.events?.find(e=>e.repository==='pmc_open_data');
+          details.append(el('p','help',source+(via?' → PMC 开放数据 · '+via.pmcid:'')+' · '+reason));
+        }
+        item.append(details);
+        if(challenge?.source_url&&safeURL(challenge.source_url)){
+          const manual=el('a','text-button','手动查看 Sci-Hub ↗');
+          manual.href=safeURL(challenge.source_url);manual.target='_blank';manual.rel='noopener noreferrer';item.append(manual);
+        }
+      }
       if(row.next_action?.message&&!connectionLost&&row.error!=='publisher_or_campus_access_required'&&!wait)item.append(el('p','help',row.next_action.message));
       const retries=row.diagnostics?.automatic_retry;if(retries)item.append(el('p','help',`本篇自动尝试 ${retries.attempts} 次（最多 ${retries.max_attempts} 次，受本篇时间预算限制）${retries.exhausted?'；未取得有效 PDF，不计入新增成功。':'。'}`));
       const url=row.pdf_url||(row.status==='waiting_user'&&row.next_action?.url)||(row.status==='failed'&&row.doi&&'https://doi.org/'+row.doi);
       if(url&&safeURL(url)){
         const a=el('a','text-button',row.pdf_url?'打开 PDF ↗':'打开出版商页面 ↗');a.href=safeURL(url);a.target='_blank';a.rel='noopener';item.append(a);
       }
+      if(row.record_url&&safeURL(row.record_url)&&row.record_url!==url){
+        const record=el('a','text-button','打开来源页 ↗');
+        record.href=safeURL(row.record_url);record.target='_blank';record.rel='noopener noreferrer';item.append(record);
+      }
+      if(row.parent_pdf_url&&safeURL(row.parent_pdf_url)){
+        const original=el('a','text-button','打开整书原页 ↗');
+        original.href=safeURL(row.parent_pdf_url);original.target='_blank';original.rel='noopener';item.append(original);
+      }
+      if(row.status==='failed'&&row.work_kind==='chapter'&&row.isbns?.length){
+        item.append(el('p','help','可先查找同一版整书。整书入库后，回到本任务重试即可核对章节页码。'));
+      }
+      if(!row.parent_pdf_url)this.relatedBookLookup(item,row);
       if(row.retryable_in_session){
         const retry=el('button','text-button','重试下载');retry.type='button';
-        retry.onclick=()=>action(retry,async()=>{
-          if(!await this.startPrompt.ask('已检查，重试下载'))return;
-          if(this.session?.id!==s.id||this.session.revision!==s.revision)throw Error('任务已切换，请重新核对候选。');
-          const key=JSON.stringify(['retry',s.id,s.revision,row.paper_id,row.job_id]);
-          await this.accessPanel.apply('retry-downloads',{expected_revision:s.revision,paper_ids:[row.paper_id],request_id:this.accessPanel.requestID(key)},s.id);
-        });item.append(retry);
+        retry.onclick=()=>this.retryRows(s,[row],retry);item.append(retry);
       }
       results.append(item);
     }
+    sync();
+  }
+  async downloadCatalog(s,paper) {
+    if(!await this.startPrompt.ask('按此题录尝试下载'))return;
+    if(this.session?.id!==s.id||this.session.revision!==s.revision)throw Error('任务已变化，请重新核对。');
+    const key=JSON.stringify(['catalog',s.id,s.revision,paper.paper_id]);
+    const result=await this.accessPanel.apply('catalog-downloads',{
+      expected_revision:s.revision,paper_ids:[paper.paper_id],request_id:this.accessPanel.requestID(key)
+    },s.id);
+    if(result)notice('已按题录提交，请在下载结果中核对正文。');
   }
   renderCandidates(s){
-    const key=JSON.stringify([s.id,s.phase,s.offset,s.candidates]);
+    const key=JSON.stringify([s.id,s.phase,s.kind,s.offset,s.access_selection?.request_id,s.candidates]);
     if(this.candidateKey===key&&this.checksForPage===this.accessPanel?.paperChecks)return;
     this.candidateKey=key;this.checksForPage=this.accessPanel?.paperChecks;
     const candidates=$('expansion-candidates');candidates.replaceChildren();
     this.candidateSection.querySelector('.expansion-page-choices')?.remove();
     candidates.scrollTop=0;
     this.accessPanel?.paperChecks?.clear();
-    for(const p of s.candidates){const item=el('article','expansion-paper');item.append(el('strong','',p.title),el('span','tag',categories[p.classification]||'等待筛选'),el('p','help',[p.year,p.doi].filter(Boolean).join(' · ')),el('p','',p.reason||'等待按已确认策略判断。'));
+    for(const p of s.candidates){const item=el('article','expansion-paper');
+      const assessment=candidateAssessment(s,p);
+      item.append(el('strong','',p.title),el('span','tag',assessment?.[0]||categories[p.classification]||'等待筛选'),
+        el('p','help',publicationLine(p)),el('p','',assessment?.[1]||p.reason||'等待按已确认策略判断。'));
+      if(p.screening_basis==='catalog')item.append(el('p','help','仅据题录初筛，尚未核对原文。'));
+      if(p.doi&&['book','chapter','thesis'].includes(p.work_kind)){
+        const source=el('a','text-button','核对出版信息 ↗');
+        source.href='https://doi.org/'+encodeURI(p.doi);source.target='_blank';source.rel='noopener noreferrer';
+        item.append(source);
+      }
+      this.relatedBookLookup(item,p);
+      if(p.catalog_download_available){
+        const request=el('button','button secondary','按题录尝试下载');
+        request.type='button';
+        request.onclick=()=>action(request,()=>this.downloadCatalog(s,p));
+        item.append(request);
+      }
       if(s.phase==='access_review'){const choice=this.accessPanel?.paperChoice(p);if(choice)item.append(choice);}
       if(p.matched_conditions?.length)item.append(el('p','help','匹配条件：'+p.matched_conditions.join('；')));
       const detail=el('details'),summary=el('summary','','摘要与检索来源');detail.append(summary,el('p','',p.abstract||'暂无摘要'),el('p','help',(p.sources||[]).map(x=>x.provider+' / '+x.query_id).join('；')));item.append(detail);candidates.append(item);}
-    if(s.phase==='access_review'&&this.accessPanel?.platformFor)candidates.before(this.accessPanel.pageControls());
+    if(s.phase==='access_review'&&this.accessPanel?.platformFor)candidates.before(this.accessPanel.pageControls(s.filtered_ids));
   }
   async control(cmd,session){
     if(this.controlling||this.selecting)return;this.controlling=true;

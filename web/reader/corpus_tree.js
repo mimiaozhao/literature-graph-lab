@@ -132,6 +132,10 @@ export class DirectionTree extends LibraryTree{
   }else if(node.kind==='root'){
    const tip=this.side.querySelector('.library-tree-tip');if(tip)tip.textContent='点击方向逐层展开，查看支持这一方向的文献。三种布局共用同一分类、选中节点与原文依据；搜索可定位全部文献。';
   }else if(node.kind==='paper')for(const heading of this.side.querySelectorAll('h4'))if(heading.textContent==='所属领域')heading.textContent='所属研究方向';
+  if(node.kind==='paper'){
+    const chain=this.button('以此篇追溯引文',()=>document.dispatchEvent(new CustomEvent('citation-open',{detail:{id:node.paper_id}})),'button primary');
+    (this.side.querySelector('.library-tree-paper-actions')||this.side).append(chain);
+  }
   this.views?.select(id);
   this.filters?.updateSelection();
  }
@@ -139,6 +143,12 @@ export class DirectionTree extends LibraryTree{
  focusNode(id){if(this.views&&this.views.mode!=='logic'){this.views.focus(id);return;}super.focusNode(id);}
  resize(){if(this.views&&this.views.mode!=='logic')return;if(!this.canvas?.clientWidth||!this.canvas?.clientHeight)return;super.resize();}
  directionBasis(direction){
+  const actions=el('div','ux-toolbar');
+  for(const [where,label] of [['review','按此方向写综述'],['trace','深度追查'],['proposals','用于申报书']]){
+   actions.append(this.button(label,()=>document.dispatchEvent(new CustomEvent('research-open',
+     {detail:{where,directions:[direction.id],question:direction.title}})),'text-button'));
+  }
+  this.side.append(actions);
   if(this.data.snapshot?.lazy_evidence){this.lazyEvidence('direction',direction.id,(value,target)=>this.renderDirectionBasis(value,target));return;}
   this.renderDirectionBasis(direction,this.side);
  }
