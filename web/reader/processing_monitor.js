@@ -85,7 +85,7 @@ export function processingView(batch,{tasks=new Map(),jobs=new Map(),papers=new 
   let model='当前阶段不调用生成模型',modelLabel='当前模型',effort=null;
   if(generation.has(stage)){
     if(leased&&task?.lease?.owner==='litreader'&&active.has(batch.status)){
-      model=item?.generation?.model||executor.model||'执行器未报告模型';modelLabel='正在使用';effort=defaults.reasoning_effort||executor.reasoning_effort;
+      model=item?.generation?.model||executor.model||'执行器未报告模型';modelLabel='正在使用';effort=item?.generation?.reasoning_effort||defaults.reasoning_effort||executor.reasoning_effort;
     }else if(leased&&active.has(batch.status)){
       model='外部执行器未报告模型';modelLabel='正在使用';
     }else{model=defaults.model||'任务未记录模型';modelLabel='任务配置';effort=defaults.reasoning_effort;}
@@ -190,7 +190,7 @@ export class ProcessingMonitor{
   render(){this.renderFocus();this.renderList();}
   focusBatch(){return this.batches.find(b=>active.has(b.status)&&this.view(b).currentConfirmed)||this.batches.find(b=>active.has(b.status))||this.batches.find(b=>b.id===this.focusID&&attention.has(b.status))||this.batches.find(b=>attention.has(b.status))||null;}
   renderFocus(){
-    if(this.queue?.processing?.capacity>1){this.renderWorkers();return;}
+    if(this.queue?.processing?.capacity>1||this.queue?.processing?.cooldown){this.renderWorkers();return;}
     this.focus.replaceChildren();const batch=this.focusBatch();this.heading.textContent=batch&&!active.has(batch.status)?'当前没有运行 · 最近需处理':'当前处理';
     if(!batch){this.focus.append(el('h3','processing-paper-title','当前没有正在处理的论文'),el('p','help',this.batches.some(b=>attention.has(b.status))?'有暂停或需处理的问题，请切换到“需处理”查看。':'可在下方文献库选择论文并提交处理。'));this.current=null;this.tick();return;}
     const v=this.view(batch);this.current=v;const signature=JSON.stringify([batch.id,v.pid,v.stage,v.state]);if(signature!==this.signature){this.signature=signature;this.observedAt=Date.now();}
@@ -215,6 +215,7 @@ export class ProcessingMonitor{
     const running=list(pool.workers).filter(w=>w.task_id).length;
     this.heading.textContent=running?`正在处理 ${running} 篇 · 最多 ${pool.capacity} 篇并行`:'当前处理';
     this.focus.replaceChildren();this.current=null;this.elapsedNode=null;
+    if(pool.cooldown>0)this.focus.append(el('p','help','账号限流，约 '+pool.cooldown+' 秒后继续 · 当前 '+pool.capacity+' / 设置上限 '+pool.limit));
     if(!running&&!this.batches.some(b=>active.has(b.status))){
       this.focus.append(el('p','help','当前没有正在处理的论文。'));
       this.tick();return;
@@ -255,7 +256,7 @@ export class ProcessingMonitor{
       if(active.has(batch.status)&&v.pid)node.append(el('p','',`${v.currentConfirmed?'当前':'待执行'}：${v.name} · ${v.stageLabel}`));
       if(v.error)node.append(el('p','processing-issue',this.issue(v.error)));
       const details=el('details');details.open=this.expanded.has(batch.id);details.append(el('summary','',`逐篇进度 · ${v.total}`));
-      details.ontoggle=()=>{if(details.open){this.expanded.add(batch.id);this.focusID=batch.id;Promise.all([this.fetchTitles(v.ids.slice(0,this.itemLimits.get(batch.id)||20)),...list(batch.jobs).filter(id=>!this.jobs.has(id)).map(async id=>{try{this.jobs.set(id,await this.read('/jobs/'+enc(id)));}catch{}})]).then(()=>this.renderDetails(details,batch));}else this.expanded.delete(batch.id);};
+      details.ontoggle=()=>{if(details.open){this.expanded.add(batch.id);this.focusID=batch.id;Promise.all([this.fetchTitles(v.ids.slice(0,this.itemLimits.get(batch.id)||100)),...list(batch.jobs).filter(id=>!this.jobs.has(id)).map(async id=>{try{this.jobs.set(id,await this.read('/jobs/'+enc(id)));}catch{}})]).then(()=>this.renderDetails(details,batch));}else this.expanded.delete(batch.id);};
       this.renderDetails(details,batch);node.append(details);
       const controls=el('div','inline-actions'),ops=active.has(batch.status)?[['pause','暂停'],['cancel','取消']]:attention.has(batch.status)?[['resume','重试失败并继续'],['resume_pending','继续其余文献'],['cancel','取消']]:[];
       for(const [operation,label]of ops){
@@ -277,7 +278,7 @@ export class ProcessingMonitor{
   }
   renderDetails(details,batch){
     const old=details.querySelector('.processing-items');old?.remove();const body=el('div','processing-items');if(!details.open)return;
-    const v=this.view(batch),limit=this.itemLimits.get(batch.id)||20,items=new Map(v.items.map(i=>[i.paper_id,i]));
+    const v=this.view(batch),limit=this.itemLimits.get(batch.id)||100,items=new Map(v.items.map(i=>[i.paper_id,i]));
     for(const [index,pid]of v.ids.slice(0,limit).entries()){
       const item=items.get(pid)||{},p=this.papers.get(pid),t=this.tasks.get(item.task_id);const row=el('div','processing-item');row.dataset.paperId=pid;row.append(el('span','processing-item-number',index+1),el('strong','',p?.title||item.title||pid));
       const download=list(batch.jobs).flatMap(id=>list(this.jobs.get(id)?.state?.results||this.jobs.get(id)?.result?.results)).find(r=>r.paper_id===pid);
@@ -329,7 +330,7 @@ export class ProcessingMonitor{
       }
       if(item.reading_id&&finished.has(state)){const read=el('button','text-button','阅读 ↗');read.onclick=()=>this.openReading(item.reading_id);row.append(read);}body.append(row);
     }
-    if(v.ids.length>limit){const more=el('button','text-button',`再显示 ${Math.min(20,v.ids.length-limit)} 篇`);more.onclick=async()=>{this.itemLimits.set(batch.id,limit+20);await this.fetchTitles(v.ids.slice(limit,limit+20));this.renderDetails(details,batch);};body.append(more);}details.append(body);
+    if(v.ids.length>limit){const more=el('button','text-button',`再显示 ${Math.min(100,v.ids.length-limit)} 篇`);more.onclick=async()=>{this.itemLimits.set(batch.id,limit+100);await this.fetchTitles(v.ids.slice(limit,limit+100));this.renderDetails(details,batch);};body.append(more);}details.append(body);
   }
   tick(){
     const age=this.lastRead?Date.now()-this.lastRead:Infinity,stale=age>10000;

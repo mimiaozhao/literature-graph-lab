@@ -100,6 +100,7 @@ def automatic_retry(flow,session):
     chosen={aliases.get(pid,pid) for pid,entry in session['candidates'].items()
             if entry.get("classification")=="direct" and allowed(session,entry)}
     failed={k:r for k,r in session['ledger'].items() if r["status"]=="failed" and r.get('job_id')
+            and r.get("provider")!="regular_browser" and not r.get("manual_pdf")
             and k in chosen and (k not in tried or new_repository_route(r)) and aliases.get(k,k)==k}
     if not failed:
         return False

@@ -277,9 +277,11 @@ class CodexCliExecutor:
         _write(directory / "stage_schema.json", schema)
         _write(directory / "task_bundle.json", task_bundle)
         output = directory / "result.json"
-        effort = ((task_bundle.get("profile_snapshot") or {}).get("profile", {}).get("defaults", {})
-                  .get("reasoning_effort", self.reasoning_effort))
-        args = [*command, "exec", "--model", MODEL, "--sandbox", "read-only", "--skip-git-repo-check", "--ignore-user-config",
+        from .profiles import model_settings
+        settings = model_settings(task_bundle)
+        model = settings["model"]
+        effort = settings["reasoning_effort"] if task_bundle.get("profile_snapshot") else self.reasoning_effort
+        args = [*command, "exec", "--model", model, "--sandbox", "read-only", "--skip-git-repo-check", "--ignore-user-config",
                 "--disable", "apps", "--disable", "multi_agent", "--disable", "shell_tool", "--disable", "unified_exec",
                 "--json", "--ephemeral", "--color", "never", "-c", f'model_reasoning_effort="{effort}"',
                 "-c", 'approval_policy="never"', "-C", str(self.root),
@@ -506,7 +508,7 @@ class CodexCliExecutor:
                            "from a neighboring paper with a similar title. Inspect this paper's supplied cards and "
                            "logical content again when feedback rejects a reference; never simply substitute the "
                            "nearest permitted number. The application restores only the unchanged paper identity.")
-        provenance = {"id": run_id, "status": "running", "started_at": _stamp(), "model": MODEL,
+        provenance = {"id": run_id, "status": "running", "started_at": _stamp(), "model": model,
                       "reasoning_effort": effort, "task_id": task_bundle.get("task_id"),
                       "stage": task_bundle["stage"], "revision": task_bundle.get("revision"),
                       "input_hash": task_bundle.get("input_hash"), "profile_hash": task_bundle.get("profile_hash"),

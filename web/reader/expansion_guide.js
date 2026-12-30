@@ -30,9 +30,9 @@ export class ExpansionGuide {
           <button type="button" class="text-button" data-action="example">填入示例</button>
         </li>
         <li><h3>确认策略，选择文献</h3>
-          <p class="help">勾选平台和论文后即可获取全文。ScienceDirect 默认先找公开全文，需要订阅时可用日常浏览器打开，下载后点“导入本篇 PDF”。其他平台可在专用窗口完成学校登录。</p>
+          <p class="help">跨页选中论文后，可直接下载并解读，也可先按题录自动筛选。需要浏览器时按顺序在日常浏览器打开，程序会从默认下载目录接收并核对新 PDF。网站要求登录或验证时请本人完成。</p>
           <button type="button" class="text-button" data-action="institution">学校与机构登录 ↗</button>
-          <button type="button" class="text-button" data-action="browser">查看浏览器连接</button>
+          <button type="button" class="text-button" data-action="browser">查看下载方式</button>
         </li>
       </ol>
       <button type="button" class="button primary" data-action="done">开始填写需求</button>`;

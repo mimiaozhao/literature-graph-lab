@@ -101,7 +101,7 @@ def grouped(flow,s):
         row=groups.setdefault(key,{k:definition[k] for k in ('id','name','url')}|{'total':0,'this_round':0,'new_this_round':0,'accepted':0,'unscreened':0,'existing':0,'paper_ids':[],'doi_inferred':0})
         row['browser_download_supported']=key in {'elsevier','wiley','ieee','springer'}
         row.update(login_entry(definition,flow.lab.config.get('institution',{})))
-        if key=='elsevier' and getattr(flow.lab.downloader,'manual_sciencedirect',False) is True:
+        if getattr(flow.lab.downloader,'daily',False) is True or (key=='elsevier' and getattr(flow.lab.downloader,'manual_sciencedirect',False) is True):
             row.update(login_kind='manual',login_url=None,browser_download_supported=False)
         row['total']+=1;row['paper_ids'].append(pid)
         row['this_round']+=int(s['round'] in c.get('discovery_rounds',[1]));row['new_this_round']+=int(c.get('first_seen_round',1)==s['round'])
@@ -124,6 +124,8 @@ def prepare(flow,s):
 
 
 def open_next(flow,s):
+    if getattr(flow.lab.downloader,'daily',False) is True:
+        return flow.commit(s,phase=s.get('login_return_phase') or 'access_review',platform_openings=[],execution_status='waiting_user')
     if time.time()<s.get('platform_retry_at',0):return
     rows=deepcopy(s['platform_openings']);row=next((r for r in rows if r['status']=='pending'),None)
     return_phase=s.get('login_return_phase') or 'access_review'
@@ -145,14 +147,16 @@ def open_next(flow,s):
         flow.commit(s,platform_openings=rows,phase=return_phase,execution_status=return_status,platform_retry_at=0)
 
 
-def select(flow,sid,expected_revision,access_snapshot,platform_ids,request_id,paper_ids=None):
+def select(flow,sid,expected_revision,access_snapshot,platform_ids,request_id,paper_ids=None,manual=False,models=None):
     with flow.service.lock:
         s=flow.get(sid)
         if not enabled(s):raise ValueError('PLATFORM_REVIEW_NOT_ENABLED')
         if s['revision']!=expected_revision or access_snapshot!=s.get('access_snapshot') or access_snapshot!=snapshot_hash(s):raise ValueError('STALE_PLATFORM_SELECTION')
         ids=sorted(set(platform_ids))
         papers = sorted(set(paper_ids)) if paper_ids is not None else None
-        payload=digest([access_snapshot,ids] if papers is None else [access_snapshot,ids,papers]);receipt=s.get('access_selection')
+        payload=digest([access_snapshot,ids] if papers is None else [access_snapshot,ids,papers])
+        if manual or models: payload=digest([payload,manual,models])
+        receipt=s.get('access_selection')
         if receipt and receipt.get('request_id')==request_id:
             if receipt['payload_hash']!=payload:raise ValueError('EXPANSION_IDEMPOTENCY_CONFLICT')
             return flow.public(s)
@@ -170,7 +174,12 @@ def select(flow,sid,expected_revision,access_snapshot,platform_ids,request_id,pa
             decision['paper_ids'] = dict.fromkeys((p['paper_id'] for p in s['candidates'].values()
                                                   if aliases.get(p['paper_id'],p['paper_id']) in chosen), True)
             decision['paper_ids'].update(dict.fromkeys(papers, True))
-        s=flow.commit(s,access_selection=decision,access_history=s.get('access_history',[])+[decision],phase='discovering',execution_status='queued',epoch=s['epoch']+1)
+        from .profiles import batch_profile
+        if manual:
+            from .expansion_delivery import choose
+            s=choose(flow,s,decision,papers,models)
+        else:
+            s=flow.commit(s,profile_snapshot=batch_profile(s['profile_snapshot'],models),access_selection=decision,access_history=s.get('access_history',[])+[decision],phase='discovering',execution_status='queued',epoch=s['epoch']+1)
     flow.service.scheduler.wake();return flow.public(s)
 
 

@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import re
 
 
 def _encode(value):
@@ -52,10 +53,11 @@ def validate_profile(profile):
             raise ValueError(f"PROFILE_INVALID: {section} prompts must be nonempty text up to 100000 characters")
     result["templates"] = import_templates(result["templates"])
     values = result["defaults"]
-    if not isinstance(values, dict) or set(values) != set(_preset()["defaults"]):
+    optional = {"screen_model", "screen_reasoning_effort"}
+    if not isinstance(values, dict) or set(values) - optional != set(_preset()["defaults"]) - optional:
         raise ValueError("PROFILE_INVALID: default fields do not match")
     bounds = {"min_chars": (1, 100000), "max_chars": (1, 100000), "target_papers": (1, 200),
-              "max_downloads": (1, 100), "max_replenish_rounds": (0, 10), "concurrency": (1, 3)}
+              "max_downloads": (1, 100), "max_replenish_rounds": (0, 10), "concurrency": (1, 32)}
     for name, (low, high) in bounds.items():
         if type(values[name]) is not int or not low <= values[name] <= high:
             raise ValueError(f"PROFILE_INVALID: {name} must be {low}–{high}")
@@ -63,9 +65,34 @@ def validate_profile(profile):
         raise ValueError("PROFILE_INVALID: min_chars exceeds max_chars")
     if values["language"] not in {"zh", "en"} or type(values["auto_download"]) is not bool:
         raise ValueError("PROFILE_INVALID: language or automatic-download setting")
-    if values["model"] != "gpt-6-luna" or values["reasoning_effort"] not in {"low", "medium", "high", "xhigh", "max"}:
-        raise ValueError("PROFILE_INVALID: unsupported Codex model or reasoning effort")
+    for prefix in ("", "screen_"):
+        model = values.get(prefix+"model", values["model"])
+        effort = values.get(prefix+"reasoning_effort", values["reasoning_effort"])
+        if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}", model):
+            raise ValueError("请输入有效的 Codex 模型标识")
+        if effort not in ("low", "medium", "high", "xhigh", "max"):
+            raise ValueError("不支持的思考等级")
     return result
+
+
+def batch_profile(snapshot, overrides=None):
+    """Resolve only model settings. Never mutate saved prompts or earlier runs."""
+    if not overrides:
+        return freeze_profile(snapshot)
+    if not isinstance(overrides, dict) or set(overrides) - {"model","reasoning_effort","screen_model","screen_reasoning_effort"}:
+        raise ValueError("无效的批次模型配置")
+    snap = freeze_profile(snapshot)
+    snap["profile"]["defaults"].update(overrides)
+    snap.pop("hash")
+    return freeze_profile(snap)
+
+
+def model_settings(bundle):
+    defaults = (bundle.get("profile_snapshot") or {}).get("profile", {}).get("defaults", {})
+    screen = bundle.get("stage") in ("expansion_plan", "expansion_screen")
+    prefix = "screen_" if screen else ""
+    return {k: defaults.get(prefix+k, defaults.get(k, v))
+            for k,v in (("model","gpt-6-luna"), ("reasoning_effort","medium"))}
 
 
 def freeze_profile(snapshot=None, root=None):
@@ -97,6 +124,15 @@ class ProfileStore:
             db.execute("CREATE TABLE IF NOT EXISTS profiles(revision INTEGER PRIMARY KEY,hash TEXT NOT NULL,profile TEXT NOT NULL)")
             values = self.defaults()
             db.execute("INSERT OR IGNORE INTO profiles VALUES(?,?,?)", (1, values["hash"], _encode(values["profile"])))
+            # Upgrade only live defaults. Earlier task snapshots keep their exact hash.
+            old = self._current(db)
+            profile = old["profile"]
+            defaults = profile["defaults"]
+            if "screen_model" not in defaults:
+                defaults.update(screen_model=defaults["model"], screen_reasoning_effort=defaults["reasoning_effort"])
+                if defaults["concurrency"] == 3:
+                    defaults["concurrency"] = 6
+                db.execute("INSERT INTO profiles VALUES(?,?,?)", (old["revision"]+1, profile_hash(profile), _encode(profile)))
 
     @staticmethod
     def defaults():

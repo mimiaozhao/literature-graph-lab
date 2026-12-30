@@ -3,6 +3,10 @@ from collections import defaultdict
 import json
 from pathlib import Path
 import re
+import time
+import os
+import uuid
+import threading
 import unicodedata
 
 from litgraph.library import _search_text
@@ -38,22 +42,80 @@ def _error(value, kind):
     return json.loads(value) if value is not None and kind in {"object", "array"} else value
 
 
+_catalog_check_lock = threading.RLock()
+
+
+def _file_stamp(root,record):
+    # Only the catalogue uses this hint. Opening, importing or processing a
+    # document always performs the normal independent identity/hash verification.
+    try:
+        path=Path(record['path'])
+        if path.parent!=root or path.is_symlink() or not path.is_file():
+            return None
+        stat=path.stat()
+        return [path.name,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns,record['sha256']]
+    except (KeyError,TypeError,OSError,ValueError):
+        return None
+
+
 def pdf_states(lab, *, ids=None, primary_ids=None, available_only=False, stop_after=None):
+    with _catalog_check_lock:
+        return _catalog_states(lab,ids,primary_ids,available_only,stop_after)
+
+
+def _catalog_states(lab,ids,primary_ids,available_only,stop_after):
     """Check file availability once, outside the metadata transaction/lock."""
     grouped = defaultdict(list)
     wanted = set(ids) if ids is not None else None
-    for record in lab.store.list("files"):
+    with lab.store.tx() as db:
+        # Do not deserialize network traces, source lists or previous failures.
+        rows=db.execute("""SELECT id,json_extract(data,'$.paper_id') AS paper_id,
+            json_extract(data,'$.path') AS path,json_extract(data,'$.sha256') AS sha256,
+            json_extract(data,'$.status') AS status,json_extract(data,'$.identity_status') AS identity_status,
+            json_extract(data,'$.primary_eligible') AS primary_eligible FROM records
+            WHERE kind='files' AND json_extract(data,'$.path') IS NOT NULL ORDER BY rowid DESC""").fetchall()
+    for row in rows:
+        record=dict(row)
+        if record['primary_eligible']==0:
+            record['primary_eligible']=False
         if wanted is not None and record.get('paper_id') not in wanted:
             continue
         grouped[record.get("paper_id")].append(record)
     primaries = {r["paper_id"]:r for r in lab.store.list("primary_pdfs")}
     result = {}
     root = (lab.root / "downloads").resolve()
+    cache_file=lab.state/'catalog-verified-v1.json'
+    if not hasattr(lab,'_catalog_checks'):
+        try:
+            data=json.loads(cache_file.read_text(encoding='utf-8'))
+            lab._catalog_checks=data if isinstance(data,dict) else {}
+        except (ValueError,OSError):
+            lab._catalog_checks={}
+    checks=lab._catalog_checks
+    dirty=False
+    from litgraph.jobs import SUCCESS
     for pid in ids if ids is not None else grouped:
         records = grouped.get(pid)
         if not records:
             continue
-        selected = lab._primary_from_records(pid, records, primaries.get(pid))
+        preferred=(primaries.get(pid) or {}).get('file_id')
+        selected=None
+        for candidate in sorted(records,key=lambda r:r['id']!=preferred):
+            if candidate['id']!=preferred and candidate['primary_eligible'] is False:
+                continue
+            if candidate['status'] not in SUCCESS or candidate['identity_status']!='verified' or not candidate.get('sha256'):
+                continue
+            stamp=_file_stamp(root,candidate)
+            if stamp and checks.get(candidate['id'])==stamp:
+                selected=candidate
+                break
+            # On a cache miss use the same primary/alternate policy as the
+            # reader, including ambiguous Zotero attachments and manual overrides.
+            selected=lab._primary_from_records(pid,records,primaries.get(pid))
+            if selected and selected['id']==candidate['id'] and stamp and stamp==_file_stamp(root,candidate):
+                checks[candidate['id']]=stamp
+                dirty=True
+            break
         if selected:
             result[pid] = "available"
             if primary_ids is not None:
@@ -71,6 +133,13 @@ def pdf_states(lab, *, ids=None, primary_ids=None, available_only=False, stop_af
                 with path.open('rb') as source:
                     if source.read(5) == b'%PDF-': result[pid] = "unverified"; break
             except (OSError,ValueError): continue
+    if dirty:
+        tmp=cache_file.with_suffix('.'+uuid.uuid4().hex+'.tmp')
+        try:
+            tmp.write_text(json.dumps(checks,ensure_ascii=False),encoding='utf-8')
+            os.replace(tmp,cache_file)
+        except OSError:
+            pass  # Read-only installations can still use the in-memory cache.
     return result
 
 
@@ -201,7 +270,20 @@ def paper_page(service, query, status, offset, limit, fulltext="available", *, c
         matches = [row[0] for row in db.execute("SELECT id FROM papers"+where+" ORDER BY rowid DESC",args)]
     check = matches[offset:offset+limit] if fulltext in {"", "all"} else matches
     stop_after = limit+1 if first_page and compact and not offset and fulltext=='available' else None
-    available = pdf_states(service.lab, ids=check, primary_ids=primary_ids, available_only=fulltext=="available",stop_after=stop_after)
+    # Reuse the availability pass for the next page. It is only a UI hint:
+    # submission and the reading worker always re-check the selected PDF.
+    cacheable = compact and fulltext=='available' and not stop_after
+    if cacheable:
+        with store.tx() as db:
+            revision=tuple(db.execute("SELECT max(rowid),count(*) FROM records WHERE kind IN ('files','primary_pdfs')").fetchone())
+        fingerprint=(revision,tuple(matches))
+    cached=getattr(service,'_catalog_page_cache',None)
+    if cacheable and offset and cached and cached[0]==fingerprint and time.monotonic()<cached[1]:
+        available,primary_ids=cached[2:]
+    else:
+        available = pdf_states(service.lab, ids=check, primary_ids=primary_ids, available_only=fulltext=="available",stop_after=stop_after)
+        if cacheable:
+            service._catalog_page_cache=(fingerprint,time.monotonic()+30,available,primary_ids)
     if fulltext == 'missing':
         matches = [pid for pid in matches if available.get(pid) != 'available']
     elif fulltext not in {'','all'}:

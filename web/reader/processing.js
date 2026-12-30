@@ -1,7 +1,7 @@
 import {api, readerAPI} from './api.js';
 import {$, el, empty, list, enc, notice, action, title, paperMeta, statusTag, remember, recalled, safeURL} from './ui.js';
-import {ProcessingMonitor,processingIssue} from './processing_monitor.js?v=20261212-audit';
-import {bulkSelection,previewPapers,retryOwners,groups,PROCESS_GROUP_SIZE} from './processing_selection.js?v=zotero';
+import {ProcessingMonitor,processingIssue} from './processing_monitor.js?v=0.6.0';
+import {bulkSelection,previewPapers,retryOwners,groups} from './processing_selection.js?v=0.6.0';
 import {ProcessingZotero} from './processing_zotero.js';
 
 export class ProcessingWorkspace {
@@ -49,7 +49,7 @@ export class ProcessingWorkspace {
       $('library-count').textContent='正在读取…';$('library-papers').replaceChildren(this.placeholder('正在读取文献库…'));
       $('library-more').hidden=true;this.selectionControls();
     }
-    const query = new URLSearchParams({q: $('library-query').value.trim(), status: $('library-status').value, fulltext:$('library-fulltext').value, offset: String(more ? this.papers.length : 0), limit: '20'});
+    const query = new URLSearchParams({q: $('library-query').value.trim(), status: $('library-status').value, fulltext:$('library-fulltext').value, offset: String(more ? this.papers.length : 0), limit: '100'});
     try {
       query.set('compact','true');
       if(!more&&query.get('fulltext')==='available')query.set('first_page','true');
@@ -83,6 +83,7 @@ export class ProcessingWorkspace {
     }catch{
       if(token!==this.token)return;
       this.countPending=false;this.total=null;
+      $('library-more').hidden=false;
       if(!this.onlySelected)$('library-count').textContent=`已显示 ${this.papers.length} 篇，总数暂不可用`;
     }
   }
@@ -133,7 +134,7 @@ export class ProcessingWorkspace {
     this.showSelected.setAttribute('aria-pressed',String(!!this.onlySelected));
     this.showSelected.textContent=this.onlySelected?'返回全部':'查看已选';
     $('library-selection-count').textContent = '已选 ' + this.selected.size + ' 篇';$('library-selection-count').title='包括当前页和其他页的已选论文'; $('process-selected').disabled = busy||!this.selected.size; $('library-clear').disabled = busy||!this.selected.size;
-    $('process-selected').textContent=this.submitting?'正在分批提交…':$('reprocess').checked?'重新生成所选':'处理所选';
+    $('process-selected').textContent=this.submitting?'正在提交…':$('reprocess').checked?'重新生成所选':'处理所选';
     $('select-all-needed').disabled=busy;$('select-latest-added').disabled=busy;$('reprocess').disabled=busy;
     $('select-all-needed').textContent=this.selecting==='all'?'正在跨页选取…':'全选有 PDF 待处理';
     $('select-latest-added').textContent=this.selecting==='latest'?'正在读取入库清单…':'选取最新扩充入库';
@@ -193,7 +194,10 @@ export class ProcessingWorkspace {
       const owners=reprocess?new Map():await retryOwners(readerAPI,failed);
       const retries=new Map();for(const [id,bid]of owners){if(!retries.has(bid))retries.set(bid,[]);retries.get(bid).push(id);}
       const ordinary=eligible.filter(id=>!owners.has(id));
-      const work=[...groups(ordinary,PROCESS_GROUP_SIZE).map(ids=>({ids,path:'/process',body:{paper_ids:ids,reprocess}})),
+      const models=this.models?.read();
+      const key=JSON.stringify([ordinary,reprocess,models]);
+      if(this.requestKey!==key){this.requestKey=key;this.submitID=crypto.randomUUID();}
+      const work=[...(ordinary.length?[{ids:ordinary,path:'/process',body:{paper_ids:ordinary,reprocess,models,request_id:this.submitID}}]:[]),
         ...[...retries].flatMap(([bid,ids])=>groups(ids,100).map(chunk=>({ids:chunk,path:'/batches/'+enc(bid)+'/items/retry',body:{paper_ids:chunk}})))];
       for(const [index,item]of work.entries()){
         this.selectionInfo=`正在提交第 ${index+1} / ${work.length} 组，已提交 ${submitted} / ${eligible.length} 篇…`;this.selectionControls();
@@ -202,14 +206,15 @@ export class ProcessingWorkspace {
         for(const id of item.ids){this.selected.delete(id);const p=this.knownPapers.get(id);if(p)p.processing_active=true;}
         submitted+=item.ids.length;this.monitor.receive(this.batches);this.monitor.choose(batch);this.render();
       }
+      this.requestKey=null;this.models?.reset();
       $('reprocess').checked=false;this.selectionInfo='';
-      notice(`已提交 ${submitted} 篇${work.length>1?'，分为 '+work.length+' 组':''}，由三个子代理处理。${skipped?'另有 '+skipped+' 篇状态已变化，已跳过。':''}`);
+      notice(`已提交 ${submitted} 篇${work.length>1?'，分为 '+work.length+' 组':''}，已加入并行解读队列。${skipped?'另有 '+skipped+' 篇状态已变化，已跳过。':''}`);
       return lastBatch;
     }catch(error){this.selectionInfo=`已提交 ${submitted} 篇；剩余 ${this.selected.size} 篇尚未确认提交，选择已保留。`;throw Error(this.selectionInfo+' '+error.message);}
     finally{
       this.submitting=false;this.render();
       this.poll().catch(()=>{});
-      if(submitted&&!this.selected.size)this.load().catch(()=>{});
+      if(submitted&&!this.selected.size)this.onlySelected=false;
     }
   }
   async importFiles(files) {
@@ -300,7 +305,7 @@ export class ProcessingWorkspace {
       if(changed||before!==this.selected.size||JSON.stringify(previous.map(b=>[b.id,b.status,b.items?.length]))!==JSON.stringify(this.batches.map(b=>[b.id,b.status,b.items?.length])))this.render();
       if(!$('view-processing').hidden){await this.monitor.enrich(this.batches);this.monitor.render();}
       if (this.batches.some(batch => ['completed','partial','cancelled','failed'].includes(batch.status) && previous.some(old => old.id === batch.id && old.status !== batch.status))) {
-        this.onReady?.(); if (!$('view-processing').hidden&&!this.onlySelected&&!this.submitting&&!this.selecting) this.load().catch(error => notice(error.message, true));
+        this.onReady?.();
       }
     }catch(error){this.monitor.failed(error);throw error;}finally{this.pollBusy=false;}
   }

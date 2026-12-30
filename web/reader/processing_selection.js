@@ -1,6 +1,5 @@
 // Selection uses the reader's existing catalog, canonical identities and
 // eligibility preview. It never creates model work until the user submits.
-export const PROCESS_GROUP_SIZE=20;
 export const groups=(values,size)=>Array.from({length:Math.ceil(values.length/size)},(_,i)=>values.slice(i*size,(i+1)*size));
 
 export async function pendingPapers(read,progress=()=>{}){

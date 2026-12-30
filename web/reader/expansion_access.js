@@ -52,15 +52,15 @@ export class ExpansionAccessPanel {
     const institution=rows.find(x=>x.institution_name)?.institution_name;
     if(s.phase==='opening_platforms')this.root.append(el('p','',`正在准备机构登录页 ${opened}/${openings.length}，请在已连接的浏览器中登录。`));
     if(s.phase==='access_review'&&rows.some(row=>row.login_kind==='manual')){
-      this.root.append(el('p','','请勾选要检索的平台。ScienceDirect 会先查找公开全文，找不到的论文可在下载结果中筛选“待手动获取”。'));
+      this.root.append(el('p','','勾选平台，再跨页调整论文。直接下载会处理全部已选项，自动筛选只下载符合条件的论文。'));
     }else if(s.phase==='access_review')this.root.append(el('p','',s.scihub_fallback?
-      '选择本轮要下载的平台及论文。学校通道失败时自动尝试 Sci-Hub，仅在勾选范围内补位。':
+      '选择本轮要下载的平台及论文。优先使用已启用的 Sci-Hub 来源，找不到可用正文时转日常浏览器。':
       `请选择可访问的平台。${institution?'当前机构为'+institution+'。':''}开放获取平台无需登录。`));
     const checks=new Map(),platformFor=new Map();
     for(const row of rows)for(const id of row.paper_ids||[])platformFor.set(id,row.id);
     this.platformFor=platformFor;this.paperChecks=new Map();
     const controls=el('div','inline-actions'),count=el('span','help');count.setAttribute('aria-live','polite');
-    let use;
+    let use,manual;
     const eligibleIds=()=>[...platformFor.keys()].filter(id=>this.selected.has(platformFor.get(id)));
     const update=()=>{
       const ids=eligibleIds(),chosen=ids.filter(id=>!this.omitted.has(id));
@@ -68,6 +68,7 @@ export class ExpansionAccessPanel {
       for(const [id,check] of checks)check.checked=this.selected.has(id);
       for(const [id,check] of this.paperChecks){check.disabled=!this.selected.has(platformFor.get(id));check.checked=!check.disabled&&!this.omitted.has(id);}
       if(use)use.disabled=!this.selected.size||(platformFor.size>0&&!chosen.length);
+      if(manual){manual.disabled=use.disabled;manual.textContent='下载并解读已选 '+chosen.length+' 篇';}
       this.syncPageChoices();
     };
     this.updateChoices=update;
@@ -102,7 +103,7 @@ export class ExpansionAccessPanel {
       }else if(row.login_kind==='repository'){
         platform.append(el('small','help','机构库可直接检索，部分全文可能受限。'));
       }else platform.append(el('small','help',row.login_kind==='open_access'?'开放获取，无需机构登录':'机构入口待核实'));
-      platform.append(el('small','help',row.browser_download_supported?'可尝试登录态或公开全文下载':'尝试获取公开全文。其他全文可手动下载后导入。'));
+      platform.append(el('small','help',row.browser_download_supported?'可尝试登录态或公开全文下载':'由日常浏览器逐篇打开，自动核对下载。'));
       if(row.doi_inferred)platform.append(el('small','help',` ${row.doi_inferred}篇依据 DOI 前缀归属，待原文核验`));
       tr.append(platform);for(const name of ['total','this_round','accepted','unscreened','existing'])tr.append(el('td','',row[name]));body.append(tr);
     }
@@ -118,15 +119,20 @@ export class ExpansionAccessPanel {
         const open=el('button','button secondary','打开全部机构登录页');open.type='button';open.onclick=()=>action(open,()=>this.openLogins(s));buttons.append(open);
       }
       if(s.phase==='access_review'){
-      use=el('button','button primary','确认下载范围并继续');use.type='button';use.onclick=()=>action(use,async()=>{
+      use=el('button','button secondary','在所选范围内自动筛选');use.type='button';
+      manual=el('button','button primary','下载并解读已选项');manual.type='button';
+      const submit=(btn,direct)=>action(btn,async()=>{
         const ids=[...this.selected].sort();if(!ids.length)throw Error('请勾选可访问的平台，或在下方调整检索要求。');
         const available=eligibleIds(),chosen=available.filter(id=>!this.omitted.has(id)).sort();
         if(available.length&&!chosen.length)throw Error('请选择至少一篇候选文献。');
-        const subset=chosen.length===available.length?{}:{paper_ids:chosen};
+        const subset=direct?{paper_ids:chosen,manual:true}:chosen.length===available.length?{}:{paper_ids:chosen};
+        const models=this.workspace.models?.read();
+        if(models)subset.models=models;
         const result=await this.apply('platforms/select',{expected_revision:s.revision,access_snapshot:s.access_snapshot,platform_ids:ids,
           ...subset,request_id:this.requestID(JSON.stringify(['select',s.id,s.access_snapshot,ids,subset]))},s.id);
-        if(result)notice('平台选择已保存，开始筛选这些平台的候选。');
-      });this.use=use;buttons.append(use);update();
+        if(result)notice(direct?'已提交 '+chosen.length+' 篇，核验成功后自动解读。':'平台选择已保存，开始筛选这些平台的候选。');
+      });manual.onclick=()=>submit(manual,true);use.onclick=()=>submit(use,false);
+      this.use=manual;buttons.append(manual,use);update();
       }
     }
     if(['access_review','round_review','partial'].includes(s.phase))this.roundChoice(s);
@@ -181,7 +187,7 @@ export class ExpansionAccessPanel {
   }
   async openLogins(s,platform_ids=null){
     const state=await this.workspace.refreshBrowser();
-    if(state?.status!=='connected'&&!await this.workspace.startPrompt.ask('已连接，打开机构登录页',{requireConnection:true}))return;
+    if(state?.daily){this.workspace.focusBrowser();return;}
     return this.apply('platforms/open',{expected_revision:s.revision,platform_ids},s.id);
   }
   failedKey(s){
@@ -190,7 +196,7 @@ export class ExpansionAccessPanel {
       .map(row=>[row.paper_id,row.job_id]);
   }
   roundChoice(s){
-    const failed=this.failedKey(s),count=Math.min(failed.length,10,s.remaining||0);
+    const failed=this.failedKey(s),count=Math.min(failed.length,5000,s.remaining||0);
     if(count){
       const check=el('section','expansion-round-choice');
       const button=el('button','button secondary','复查失败项（'+count+'）');
@@ -200,7 +206,7 @@ export class ExpansionAccessPanel {
         expected_revision:s.revision,expected_round:s.round,request_id:this.requestID(key)
       },s.id));
       check.append(el('h3','','已选论文中还有 '+failed.length+' 篇未取得全文'),
-        el('p','help','先核对本机文件，再检查公开来源和已连接的校园浏览器。需要验证时跳过该篇，复查后仍由你决定是否开启下一轮。'+
+        el('p','help','先核对本机文件，再按来源顺序查找，使用日常浏览器逐篇下载。需要验证时跳过该篇，复查后仍由你决定是否开启下一轮。'+
           (count<failed.length?'本次最多复查 '+count+' 篇，优先处理尚未复查的论文。':'')),button);
       this.root.append(check);
     }
@@ -213,7 +219,7 @@ export class ExpansionAccessPanel {
       button.onclick=()=>action(button,async()=>{
         const requirements=choice==='revise_scope'?input.value.trim():'';
         if(choice==='revise_scope'&&!requirements)throw Error('请填写你的范围要求，原模型将据此判断是否扩大。');
-        if(choice==='same_scope'&&!await this.workspace.startPrompt.ask('已检查，开始下一轮检索'))return;
+
         await this.apply('next-round',{expected_revision:s.revision,action:choice,requirements,
           request_id:this.requestID(JSON.stringify(['round',s.id,s.round,choice,requirements]))},s.id);
       });actions.append(button);

@@ -37,6 +37,14 @@ function setBrowserOptions(options) {
   !choices.length?'未发现可连接的浏览器，请安装 Edge、Chrome 或其他支持的 Chromium 浏览器。':'';
 }
 function renderBrowserStatus(){
+ if(browserState.status==='regular'){
+  $('browser-status').textContent='日常浏览器';
+  $('browser-message').textContent='按顺序打开原文并自动匹配下载目录中的 PDF。需要验证时请在浏览器完成。';
+  browserChoice.hidden=true;
+  $('browser-connect').hidden=true;
+  $('browser-disconnect').hidden=true;
+  return;
+ }
  const status=browserState.status==='disabled'&&browserChoice.value?'disconnected':browserState.status;
  const active=['connecting','connected'].includes(status);
  $('browser-status').textContent=browserLabels[status]||'状态未知';

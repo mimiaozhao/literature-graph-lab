@@ -18,6 +18,9 @@ class JobMixin:
             except (psutil.NoSuchProcess,psutil.AccessDenied):live=False
             if not live:
                 from .store import dumps
+                if j['kind']=='download' and j['status']!='pausing' and not j.get('params',{}).get('request_id'):
+                    import uuid
+                    j.update(restart_prompt=True,restart_token=uuid.uuid4().hex)
                 j.update(status="paused",message="上次进程已退出，断点已保存，可继续。",updated_at=now())
                 with self.store.tx() as db:
                     db.execute("UPDATE records SET data=? WHERE kind='jobs' AND id=? AND data=?",(dumps(j),j["id"],raw))
@@ -62,7 +65,7 @@ class JobMixin:
             j=self.job(jid)
             if j["status"] in ("running","queued","pausing","completed"):return j
             if j["status"]=="cancelled":raise ValueError("已取消任务不可恢复")
-            j["params"].update(params);j.update(status="queued",error=None,updated_at=now(),message="从断点继续",owner_pid=os.getpid(),owner_started=psutil.Process().create_time())
+            j["params"].update(params);j.update(status="queued",restart_prompt=False,error=None,updated_at=now(),message="从断点继续",owner_pid=os.getpid(),owner_started=psutil.Process().create_time())
             self.store.put("jobs",j);self._submit(jid);return j
     def wait(self,jid,timeout=600,poll=0.2):
         deadline=time.monotonic()+timeout
@@ -89,7 +92,8 @@ class JobMixin:
             raise ValueError("下载专用进程只可执行已确认的正文复查。")
         if isinstance(paper_ids,str):paper_ids=[paper_ids]
         ids=list(dict.fromkeys(self.store.paper(p)["id"] for p in paper_ids))
-        if not 1<=len(ids)<=10:raise ValueError("每批下载1–10篇")
+        max_size = 5000 if request_id and request_id.startswith(('expansion-retry:','expansion-repair:','expansion-catalog:')) else 10
+        if not 1<=len(ids)<=max_size:raise ValueError(f"每批下载1–{max_size}篇")
         if graph_id is not None:
             self.store.get("graphs",graph_id)
             if not set(ids).issubset(set(self.store.node_ids(graph_id))):raise ValueError("下载文献必须属于指定文献图")
@@ -286,7 +290,7 @@ class JobMixin:
         j=self.job(jid);ids=j["params"]["paper_ids"];state=j["state"]
         if j["params"].get("repair"):
             from .history_download import supported, run
-            if supported(self,j):
+            if not hasattr(self,"regular_inbox") and supported(self,j):
                 return run(self,j)
             if any(v.get("historical") for v in j["params"]["repair"].values()):
                 # An explicit browser connection can take over after a pause.
@@ -355,6 +359,18 @@ class JobMixin:
                 result=self.downloader.download_browser(paper,self.root/"downloads")
             else:
                 result=self.downloader.download(paper,self.root/"downloads")
+            inbox=getattr(self,"regular_inbox",None)
+            allowed=getattr(self.downloader,'settings',{}).get('sources')
+            if (inbox and paper and result.pop('regular_handoff',False) and result.get('status') not in SUCCESS and
+                    not (repair or {}).get("local_only")
+                    and (allowed is None or 'browser' in allowed)):
+                try:
+                    result=inbox.receive(jid,paper,result,lambda: self.job(jid)['status'] in ('cancelled','pausing','paused'))
+                except (OSError,ValueError,KeyError) as exc:
+                    result={**self.downloader._base(paper),'error':'regular_browser_failed','message':str(exc)}
+                if result.get('status')=='interrupted':
+                    self._checkpoint(jid,state)
+                    return
             if j["params"].get("repair") is not None:
                 result["verified_recheck"]=True
             result.setdefault("elapsed_ms",round((time.perf_counter()-started)*1000))

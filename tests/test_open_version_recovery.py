@@ -182,13 +182,15 @@ def test_ordinary_expansion_queue_repairs_a_failure_without_manual_staging(tmp_p
         ledger={ID:previous},access_selection={'platform_ids':['ieee']})
     flow.store.put('reader_expansions',s)
     calls=[]
-    def automatic(paper,source,output,**kwargs):
-        assert source=='direct_url' and paper['urls']['pdf']==URL
-        calls.append(source)
-        example(output)
-        return {'success':True,'source_url':URL}
-    monkeypatch.setattr(lab.downloader,'_worker',automatic)
-    monkeypatch.setattr(lab.downloader,'_browser',lambda:pytest.fail('No browser on a public retry'))
+    incoming=tmp_path/'browser_downloads'
+    incoming.mkdir()
+    def automatic(url,browser):
+        assert url==URL and browser=='default'
+        calls.append('direct_url')
+        example(incoming/'official-copy.pdf')
+    lab.regular_inbox.directory=lambda _:incoming
+    lab.regular_inbox.launch=automatic
+    monkeypatch.setattr(lab.downloader,'_browser',lambda:pytest.fail('No dedicated browser on a public retry'))
     try:
         import time
         for _ in range(180):

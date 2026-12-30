@@ -192,6 +192,16 @@ def create_app(root=None,lab=None):
     def open_regular(body:RegularBrowserRequest):
         from .sciencedirect import open_regular
         return open_regular(lab.store.paper(body.paper_id),body.browser)
+    @app.post("/api/v1/browser/daily/{browser}")
+    def choose_daily_browser(browser:Literal["default","edge","chrome","brave","vivaldi","chromium","opera"]):
+        from .browser_options import installed_browser
+        if browser!='default' and not installed_browser(browser):
+            raise ValueError("这台电脑上未找到所选的浏览器")
+        with lab._lock:
+            lab.store.put("reader_preferences",dict(id='daily_browser',value=browser))
+            lab.downloader.settings['daily_browser']=browser
+        return lab.downloader.browser_status()
+
     @app.post("/api/v1/browser/connect")
     def browser_connect(body: BrowserConnectRequest | None = None):
         fn = getattr(lab.downloader, "connect_browser", None)

@@ -66,7 +66,7 @@ def _launch_regular(url,browser):
     try:
         if browser == "default":
             os.startfile(url)
-        elif browser in {"edge","chrome"}:
+        elif browser in {"edge","chrome","brave","chromium","vivaldi","opera"}:
             executable = installed_browser(browser)
             if not executable:
                 raise ValueError("未找到所选浏览器，请选择系统默认浏览器。")

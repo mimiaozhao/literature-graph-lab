@@ -21,6 +21,14 @@ class LiteratureLab(LibraryMixin, ZoteroImportMixin, GraphDownloadMixin, JobMixi
         if downloader is None:
             from .downloads import DownloadAdapter
             downloader=DownloadAdapter(self.state/"scansci",self.config)
+            if not download_only:
+                from .regular_inbox import RegularInbox
+                downloader.daily=True
+                try:
+                    downloader.settings['daily_browser']=self.store.get('reader_preferences','daily_browser')['value']
+                except KeyError:
+                    pass
+                self.regular_inbox=RegularInbox(self)
         self.providers=providers;self.downloader=downloader
         self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="litgraph")
         self._lock=threading.RLock();self._futures={}
@@ -263,6 +271,8 @@ class LiteratureLab(LibraryMixin, ZoteroImportMixin, GraphDownloadMixin, JobMixi
             path.write_text(json.dumps(self.evidence(gid),ensure_ascii=False,indent=2),encoding="utf-8");return path
         return export_graph(self.graph(gid),format,self.root/"exports",trace=self.trace(gid))
     def close(self,wait=True):
+        if hasattr(self,"regular_inbox"):
+            self.regular_inbox.close()
         reader = getattr(self, "_reader", None)
         if reader:
             reader.close()

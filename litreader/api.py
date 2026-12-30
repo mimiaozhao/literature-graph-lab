@@ -28,9 +28,16 @@ class SearchRequest(Request):
     limit: int = Field(20, ge=1, le=200)
 
 
+class ResumeRequest(Request):
+    tokens: list[str] = Field(min_length=1, max_length=5000)
+    resume: bool
+
+
 class ProcessRequest(Request):
-    paper_ids: list[str] = Field(min_length=1, max_length=100)
+    paper_ids: list[str] = Field(min_length=1, max_length=5000)
     reprocess: bool = False
+    models: dict[str,str] | None = None
+    request_id: str | None = Field(None, max_length=160)
 
 
 class ZoteroSelection(Request):
@@ -192,6 +199,17 @@ def mount_reader_api(app, lab, service=None):
     from .local_recovery import mount as mount_local_recovery
     mount_local_recovery(router,service)
 
+    @router.get("/interrupted")
+    def interrupted():
+        from .interrupted import pending
+        with service.lock:
+            return {'tasks':[row for _,_,row in pending(service)]}
+
+    @router.post("/interrupted")
+    def resolve_interrupted(body:ResumeRequest):
+        from .interrupted import resolve
+        return resolve(service,set(body.tokens),body.resume)
+
     @router.get("/zotero/search")
     def zotero_search(q: str = Query("", max_length=1000), offset: int = Query(0, ge=0),
                       limit: int = Query(25, ge=1, le=100),snapshot_id:str|None=None,allow_cached:bool=False):
@@ -338,7 +356,10 @@ def mount_reader_api(app, lab, service=None):
 
     @router.put("/config")
     def configure(body: ConfigRequest):
-        return service.profiles.update(body.profile, body.expected_revision)
+        snapshot = service.profiles.update(body.profile, body.expected_revision)
+        if service.scheduler.paper_workers:
+            service.scheduler.paper_workers.resize(snapshot['profile']['defaults']['concurrency'])
+        return snapshot
 
     @router.post("/config/validate")
     def validate_configuration(body: ConfigRequest):
@@ -347,7 +368,10 @@ def mount_reader_api(app, lab, service=None):
 
     @router.post("/config/reset")
     def reset(body: RevisionRequest):
-        return service.profiles.reset(body.expected_revision)
+        snapshot = service.profiles.reset(body.expected_revision)
+        if service.scheduler.paper_workers:
+            service.scheduler.paper_workers.resize(snapshot['profile']['defaults']['concurrency'])
+        return snapshot
 
     @router.get("/codex/status")
     def codex_status():

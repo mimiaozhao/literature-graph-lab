@@ -70,6 +70,8 @@ def test_history_frozen_scope_partial_and_idempotent_restart(tmp_path,monkeypatc
         assert flow.get(sid)['phase']=='paused' and not calls
         flow.control(sid,"resume",1)
         flow.recover(flow.service.scheduler)
+        assert flow.get(sid)['phase']=='paused' and flow.get(sid)['restart_prompt']
+        flow.control(sid,'resume',flow.get(sid)['revision'])
         final=step_until(flow,sid,['partial'])
         assert final['counts']==dict(success=6,existing=0,failed=6,reserved=0,waiting_user=0)
         assert len(calls)==12 and set(calls)==set(ids[:-2])

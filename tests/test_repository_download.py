@@ -71,6 +71,18 @@ def mock_worker(monkeypatch, responses):
     return calls
 
 
+def simulated_browser(lab,calls,files):
+    # Isolated Windows Downloads fixture. No real publisher, profile or personal folder.
+    dest=lab.root/'下载 目录'
+    dest.mkdir(exist_ok=True)
+    lab.regular_inbox.directory=lambda browser:dest
+    def launch(url,browser):
+        assert browser=='default'
+        calls.append(url)
+        (dest/f'fixture-{len(calls)}.pdf').write_bytes(files[url])
+    lab.regular_inbox.launch=launch
+
+
 def test_legacy_eprint_file_is_bound_to_one_repository_record():
     for url in (RECORD, RECORD.rstrip("/"), FILE, OLD, HOST + "/13667/", OLD.replace("https:", "http:")):
         assert eprint_record_url(url) == RECORD
@@ -92,6 +104,7 @@ def test_normal_entry_and_reuse_legacy_record_without_new_paper(tmp_path, monkey
     lab = LiteratureLab(tmp_path)
     lab._reader = ReaderService(lab, start_worker=False)
     lab.store.upsert_paper(PAPER)
+    simulated_browser(lab,calls,{FILE:pdf})
     with TestClient(create_app(lab=lab)) as api:
         matched = api.post("/api/v1/papers/resolve", json={"identifier":RECORD}).json()
         assert matched["paper"]["id"] == PAPER["id"] and not calls
@@ -114,6 +127,7 @@ def test_paste_page_in_empty_library_and_resolve_metadata(tmp_path, monkeypatch)
     calls = mock_worker(monkeypatch, {RECORD:HTML, FILE:sample_pdf()})
     lab = LiteratureLab(tmp_path)
     try:
+        simulated_browser(lab,calls,{FILE:sample_pdf()})
         p = lab.resolve(RECORD)["paper"]
         assert p["type"] == "dissertation" and p["title"] == TITLE and p["urls"]["pdf"] == FILE
         assert lab.resolve(OLD)["paper"]["id"] == p["id"]

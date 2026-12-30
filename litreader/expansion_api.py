@@ -11,6 +11,7 @@ class Create(StrictModel):
     request_id: str | None = Field(None, min_length=1, max_length=200)
     strategy: Strategy | None = None
     access_review: bool = True
+    models: dict[str,str] | None = None
     document_scope: DocumentScope = "all"
 
 
@@ -25,14 +26,14 @@ class Revision(StrictModel):
 
 
 class RetryDownloads(Revision):
-    paper_ids: list[str] = Field(min_length=1, max_length=10)
+    paper_ids: list[str] = Field(min_length=1, max_length=5000)
     request_id: str = Field(min_length=1, max_length=200)
 
 
 class RecheckFailed(Revision):
     expected_round: int = Field(ge=1, strict=True)
     request_id: str = Field(min_length=1, max_length=200)
-    paper_ids: list[str] | None = Field(None,min_length=1,max_length=10)
+    paper_ids: list[str] | None = Field(None,min_length=1,max_length=5000)
     new_sources_only: bool = Field(False,strict=True)
 
 
@@ -50,6 +51,8 @@ class OpenPublication(Revision):
 
 
 class AccessSelection(Revision):
+    manual: bool = False
+    models: dict[str,str] | None = None
     access_snapshot: str = Field(min_length=64,max_length=64)
     platform_ids: list[str] = Field(min_length=1,max_length=30)
     paper_ids: list[str] | None = Field(None, min_length=1)
@@ -85,7 +88,7 @@ def mount(router, service):
 
     @router.get("/expansions")
     def sessions():
-        return {"sessions": [service.expansion.public(s, detail=False) for s in service.expansion.list()]}
+        return {"sessions": service.expansion.summaries()}
 
     @router.post("/expansions/history-recheck")
     def recheck_history(body:HistoryRecheck):

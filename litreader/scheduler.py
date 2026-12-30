@@ -1,4 +1,4 @@
-"""Durable workflow scheduling and three isolated per-paper model workers."""
+"""Durable workflow scheduling and configurable per-paper model workers."""
 from __future__ import annotations
 
 import json
@@ -75,7 +75,10 @@ class ReaderScheduler:
                 for item in batch.get("items", []):
                     if item.get("task_id"):
                         self.recover_task(service.lab.reading, item["task_id"])
-                service.save_batch(batch["id"], status="paused", error="服务已重启，点击继续恢复已有进度。")
+                from .interrupted import recover_items
+                service.save_batch(batch["id"],status="paused",items=recover_items(service,batch),
+                                   restart_prompt=batch['kind'] in ('process','download'),
+                                   restart_token=uuid.uuid4().hex,error="服务已重启，点击继续恢复已有进度。")
         # Only outstanding reader-owned leases can require recovery. Loading
         # the entire prompt/response history once per project held up startup.
         with service.lab.store.tx() as db:
@@ -177,7 +180,7 @@ class ReaderScheduler:
             not (u['kind']=='batch' and self.paper_workers and self.paper_workers.managed(u['id']))],key=lambda u:self.last_started.get(u['id'],0))
         return {'active':active,'active_tasks':active_tasks,'waiting':waiting,'processing':processing,
             'workflow_lanes':list(self.workflow_workers.LANES),
-            'concurrency':processing['capacity'],'reason':'综述和文献扩充独立调度、独立恢复；共享浏览器打开页面间隔10秒。文献处理另有3个执行槽。'}
+            'concurrency':processing['capacity'],'reason':f"浏览器逐篇下载，全文解读当前并发上限 {processing['capacity']}。"}
 
     def _run_unit(self,unit):
         return self._run_unit_guarded(unit)
@@ -353,7 +356,7 @@ class ReaderScheduler:
         registered = {i['paper_id'] for i in batch['items'] if i.get('task_id') or i['status'] in {'completed','failed','skipped'}}
         missing = [pid for pid in batch['paper_ids'] if pid not in registered]
         if missing:
-            for pid in missing:
+            for pid in (missing[:4] if self.paper_workers else missing):
                 if self.service.batch(batch['id'])['status'] in {'paused','cancelled'} or self.stop.is_set():
                     return
                 try:
@@ -373,6 +376,8 @@ class ReaderScheduler:
                     else:
                         current.update(entry)
                     self.service.save_batch(batch["id"], items=items, status="running")
+            if self.paper_workers:
+                self.paper_workers.add(batch['id'])
             return
         if self.paper_workers:
             self.paper_workers.add(batch['id'])
@@ -411,6 +416,11 @@ class ReaderScheduler:
                                         message="生成 " + task["stage"])
                 try:
                     self._generate(lab.reading, task, batch_id=batch["id"])
+                    # The generation commits receipts under the service lock. Never
+                    # write back an earlier copy of its recovery flag or stage.
+                    fresh=self.service.batch(batch['id'])
+                    latest=next(i for i in fresh['items'] if i.get('task_id')==task['id'])
+                    item.update(latest)
                 except ValueError as exc:
                     # Scientific validation is per paper. Keep the rejected
                     # evidence and let independent papers finish.
@@ -459,11 +469,23 @@ class ReaderScheduler:
         request_dir.mkdir(parents=True, exist_ok=True)
         path = request_dir / (receipt_id + ".json")
         try:
+            from .profiles import model_settings
             bundle = claim["bundle"]
+            model = model_settings(bundle)
             if worker_id is not None:
-                bundle = {**bundle, 'paper_worker': {'slot': worker_id, 'batch_id': batch_id, 'model': 'gpt-6-luna'}}
+                bundle = {**bundle, 'paper_worker': {'slot': worker_id, 'batch_id': batch_id, **model}}
             attempt_start=0
             prior=None
+            replay=None
+            if batch_id:
+                from .interrupted import verified_result
+                for row in self.service.batch(batch_id)['items']:
+                    if row.get('task_id')==task['id'] and row.get('restore_result') and (row.get('generation') or {}).get('stage')==task['stage']:
+                        replay=verified_result(self.service,row,task)
+                        if replay is None:
+                            raise ValueError('上次解读结果无法核实，请单独重试。')
+                        self.service.update_batch_item(batch_id,task['id'],restore_result=False)
+                        break
             if session_id or batch_id:
                 session = sessions.get(session_id) if session_id else self.service.batch(batch_id)
                 prior_submission=session.get('last_submission','')
@@ -472,7 +494,7 @@ class ReaderScheduler:
                 prior_path = Path(prior_submission)
                 if prior_path.is_file() and prior_path.resolve().is_relative_to(request_dir.resolve()):
                     prior = json.loads(prior_path.read_text(encoding="utf-8"))
-                    obsolete_coverage = task["stage"] == "section_screen" and "COVERAGE" in prior.get("validation_error", "") and "coverage" not in bundle.get("output_schema", {}).get("properties", {})
+                    obsolete_coverage = task["stage"] == "section_screen" and "COVERAGE" in (prior.get("validation_error") or "") and "coverage" not in bundle.get("output_schema", {}).get("properties", {})
                     compatible_stage=not batch_id or task['stage'] in prior.get('result',{})
                     if (compatible_stage and prior.get("task_id") == task["id"] and prior.get("input_hash") == claim.get("input_hash")
                             and prior.get("validation_error") and isinstance(prior.get("result"), dict) and not obsolete_coverage):
@@ -499,7 +521,8 @@ class ReaderScheduler:
                         api.release(task['id'],claim['lease_token'],reason='用户已停止生成')
                         return
                     self.service.generation_progress(batch_id, task['id'], {'task_id':task['id'], 'stage':task['stage'],
-                        'attempt':attempt+1,'status':'running','model':'gpt-6-luna','worker_id':worker_id,
+                        'attempt':attempt+1,'status':'running',**model,'worker_id':worker_id,
+                        'receipt_path':str(request_dir / (receipt_id + "-" + str(attempt) + ".json")),
                         'started_at':now(),'validation_error':bundle.get('validation_feedback',{}).get('error')}, worker_id=worker_id)
                 path = request_dir / (receipt_id + "-" + str(attempt) + ".json")
                 from .codex_executor import CodexExecutionError
@@ -510,7 +533,10 @@ class ReaderScheduler:
                     engine=executor or self.service.executor
                     if task['stage']=='corpus_tree_outline' and prior and hasattr(api,'retry_outline'):
                         correction=api.retry_outline(claim_task,bundle,prior,engine)
-                    result = correction[0] if correction else engine.generate(bundle)
+                    if replay is not None:
+                        result,replay=replay,None
+                    else:
+                        result = correction[0] if correction else engine.generate(bundle)
                 except ReviewPartPending as pending:
                     api.release(task['id'],claim['lease_token'],reason='分批生成结果已通过校验并保存，下一轮继续')
                     if session_id:
@@ -534,7 +560,9 @@ class ReaderScheduler:
                            "submission_id": receipt_id + ":" + str(attempt), "result": result}
                 if "input_hash" in claim:
                     payload["input_hash"] = claim["input_hash"]
-                path.write_text(json.dumps({**payload, "anchor_repairs": repairs}, ensure_ascii=False, indent=2), encoding="utf-8")
+                path.write_text(json.dumps({**payload, "anchor_repairs":repairs,"stage":task["stage"],
+                    "profile_hash":bundle.get("profile_hash"),"pdf_sha256":bundle.get("pdf_sha256"),
+                    "validation_error":str(generation_error) if generation_error else None}, ensure_ascii=False, indent=2),encoding="utf-8")
                 if session_id:
                     sessions.save(session_id, last_submission=str(path))
                 if batch_id:
@@ -556,7 +584,7 @@ class ReaderScheduler:
                     api.submit(**{key: value for key, value in payload.items() if key != "task_id"}, task_id=task["id"])
                     if batch_id:
                         self.service.generation_progress(batch_id, task['id'], {'task_id':task['id'],'stage':task['stage'],
-                            'attempt':attempt+1,'status':'validated','model':'gpt-6-luna','worker_id':worker_id}, worker_id=worker_id)
+                            'attempt':attempt+1,'status':'validated',**model,'worker_id':worker_id}, worker_id=worker_id)
                     return
                 except ValueError as exc:
                     error = str(exc)
@@ -648,6 +676,9 @@ class ReaderScheduler:
             if self.owner_lock is not None:
                 for batch in self.service.batches():
                     if batch["status"] in {"running", "queued"}:
-                        self.service.save_batch(batch["id"], status="paused", error="服务已停止，可继续。")
+                        from .interrupted import recover_items
+                        self.service.save_batch(batch["id"], status="paused",items=recover_items(self.service,batch),
+                            restart_prompt=batch['kind'] in ('process','download'),restart_token=uuid.uuid4().hex,
+                            error="服务已停止，可继续。")
         finally:
             self._release_worker()

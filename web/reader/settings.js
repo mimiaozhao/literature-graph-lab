@@ -3,9 +3,9 @@ import {$, el, loading, list, notice, action, downloadJSON, id} from './ui.js';
 
 const stageNames = {outline:'目录与证据需求',section_screen:'章节原文核对',candidate_screen:'联网候选初筛',common:'通用要求',cards:'知识卡与页面检查',layers:'L0–L4 分层解读',plan:'综述规划',draft:'逐段正文',audit:'逐句审核',repair:'修订'};
 const functionNames = {frame:'界定问题',report:'报告证据',explain:'解释机制',compare:'比较',synthesize:'综合',qualify:'限定范围',transition:'衔接'};
-const defaultsLabels = {language:'默认语言',min_chars:'最少字数',max_chars:'最多字数',target_papers:'目标篇数',auto_download:'自动下载并处理候选',max_downloads:'每轮自动下载上限',max_replenish_rounds:'自动补检轮数',model:'生成模型',reasoning_effort:'推理强度',concurrency:'并发任务数'};
+const defaultsLabels = {language:'默认语言',min_chars:'最少字数',max_chars:'最多字数',target_papers:'目标篇数',auto_download:'自动下载并处理候选',max_downloads:'每轮自动下载上限',max_replenish_rounds:'自动补检轮数',screen_model:'题录初筛模型',screen_reasoning_effort:'初筛思考等级',model:'全文解读模型',reasoning_effort:'解读思考等级',concurrency:'全文同时解读上限（1–32）'};
 const settingsDraft='litreader:settings-draft';
-const maxima={min_chars:100000,max_chars:100000,target_papers:200,max_downloads:100,max_replenish_rounds:10,concurrency:3};
+const maxima={min_chars:100000,max_chars:100000,target_papers:200,max_downloads:100,max_replenish_rounds:10,concurrency:32};
 function settingsError(error){
   const message=error.message||'配置请求失败';
   if(message.includes('PROFILE_REVISION_CONFLICT'))return '其他窗口已保存新版本。你的编辑仍在这里，可先导出草稿，再重新读取最新配置。';
@@ -196,7 +196,7 @@ export class SettingsWorkspace {
     Object.keys(defaultsLabels).filter(key=>key in this.profile.defaults).forEach(key=>{
       const value=this.profile.defaults[key];
       const field = el('div'), label = el('label', '', defaultsLabels[key] || key); const inputID = 'default-' + key; label.htmlFor = inputID; let input;
-      if (['language','reasoning_effort'].includes(key)) {
+      if (['language','reasoning_effort','screen_reasoning_effort'].includes(key)) {
         input = el('select'); const options = key === 'language' ? [['zh','中文'],['en','English']] : [['low','较低'],['medium','中等'],['high','高'],['xhigh','更高'],['max','最高']];
         options.forEach(([code,name]) => { const option = el('option', '', name); option.value = code; input.append(option); }); input.value = value;
       } else if (typeof value === 'boolean') {
@@ -204,7 +204,7 @@ export class SettingsWorkspace {
       } else { input = el('input'); input.value = value; input.type = typeof value === 'number' ? 'number' : 'text'; if (input.type === 'number') { input.min = key === 'max_replenish_rounds' ? '0' : '1'; input.step = '1'; } }
       input.id = inputID;
       if(input.type==='number'){input.required=true;input.max=maxima[key];}
-      if (['model','concurrency'].includes(key)) { input.readOnly = true; input.setAttribute('aria-description', key==='concurrency'?'文献处理固定使用三个独立执行槽，每槽一篇论文。':'文献处理使用 GPT-6-luna。'); }
+      if(key.endsWith('model')){input.required=true;input.maxLength=120;input.placeholder='输入当前账号可用的模型标识';}
       input.oninput = input.onchange = () => { this.profile.defaults[key] = typeof value === 'boolean' ? input.value === 'true' : typeof value === 'number' ? input.value===''?'':Number(input.value) : input.value; this.changed(); };
       field.append(label,input); root.append(field);
     });

@@ -1,4 +1,4 @@
-param([switch]$Check, [string]$Python, [switch]$SkipPlugin)
+﻿param([switch]$Check, [string]$Python, [switch]$SkipPlugin)
 $ErrorActionPreference = 'Stop'
 function Read-LocalJson([string]$Url) {
     $request = [System.Net.HttpWebRequest]::Create($Url)
@@ -31,10 +31,11 @@ try {
         if ($info.status -ne 'ok' -or [IO.Path]::GetFullPath($info.root) -ne [IO.Path]::GetFullPath($PSScriptRoot)) { throw 'Unexpected project instance' }
         $schema = Read-LocalJson "$base/openapi.json"
         if (-not $schema.paths.'/api/v1/imports/zotero/status' -or -not $schema.paths.'/api/v1/browser/options' -or
-            -not $schema.paths.'/api/v1/browser/open-regular' -or -not $schema.paths.'/api/v1/reader/expansions/{sid}/manual-pdf') {
+            -not $schema.paths.'/api/v1/browser/open-regular' -or -not $schema.paths.'/api/v1/reader/interrupted' -or -not $schema.paths.'/api/v1/reader/expansions/{sid}/manual-pdf') {
             throw 'This project is running an older version. Run stop.ps1 after pending jobs finish, then deploy.ps1.'
         }
-        if ($info.version -ne '0.5.5') { throw 'An older instance is active. When its queue is idle, run stop.ps1 and deploy.ps1.' }
+        $expected = (Select-String -LiteralPath 'pyproject.toml' -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+        if (-not $expected -or $info.version -ne $expected) { throw 'The running version differs from this package. Wait for active tasks to finish, then run stop.ps1 and deploy.ps1.' }
         $papers = Read-LocalJson "$base/api/v1/reader/library?limit=1"
         $history = Read-LocalJson "$base/api/v1/reader/expansions"
         $map = Read-LocalJson "$base/api/v1/reader/knowledge/corpus-tree?summary=true"
@@ -57,10 +58,9 @@ try {
         try {
             $options = Read-LocalJson "$base/api/v1/browser/options"
             $installed = @($options.browsers | Where-Object { $_.available } | ForEach-Object { $_.id })
-            $health.browser = @{ready=($options.node_available -and $installed.Count -gt 0); node_available=$options.node_available; options=$installed}
-            $health.browser.sciencedirect_manual = [bool]$options.sciencedirect_manual
-            if (-not $options.node_available) { $health.browser.message = 'Install Node.js for optional institutional browser access.' }
-            elseif (-not $installed.Count) { $health.browser.message = 'Install a supported Chromium browser for optional institutional sign-in.' }
+            $state = Read-LocalJson "$base/api/v1/browser/status"
+            $health.browser = @{ready=[bool]$state.daily; mode='regular'; selected=$state.browser; options=$installed; serial=$true; manual_verification=$true}
+            $health.browser.message = 'Uses the regular browser and checks newly downloaded PDFs. Sign-in and verification require the user.'
         } catch { $health.browser.message = $_.Exception.Message }
         try {
             $status = Read-LocalJson "$base/api/v1/reader/codex/status"

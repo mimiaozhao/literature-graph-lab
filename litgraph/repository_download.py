@@ -743,6 +743,9 @@ def fetch_repository(paper, output, config, events):
                             if scitepress_record(paper):
                                 _check_record(paper,metadata)
                                 return {"success":True,"paper":metadata,"events":events}
+                            if volume:
+                                _check_record(paper,metadata)
+                                return {"success":True,"paper":metadata,"events":events}
                             if not record:
                                 raise ValueError("repository_record_mismatch")
                             return {"success": True, "paper": metadata}

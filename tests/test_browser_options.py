@@ -42,7 +42,9 @@ def test_desktop_discovery_and_node_install_locations(desktop, browser):
 
 def test_windows_browser_options_are_read_only_and_connection_is_explicit(desktop, monkeypatch):
     install(desktop / "ProgramFiles/BraveSoftware/Brave-Browser/Application/brave.exe")
-    lab = LiteratureLab(desktop / "新文献库")
+    # Exercise explicit legacy SDK adapter separately from the default reader.
+    from litgraph.downloads import DownloadAdapter
+    lab = LiteratureLab(desktop / "新文献库",downloader=DownloadAdapter(desktop/'compat'))
     launched = []
 
     def launch(browser, state_dir):
@@ -79,6 +81,19 @@ def test_windows_browser_options_are_read_only_and_connection_is_explicit(deskto
         assert client.post(prefix + "disconnect").json()["status"] == "disconnected"
         assert client.get(prefix + "status").json()["status"] == "disabled"
         assert not (lab.root / "config.local.json").exists()
+
+
+def test_new_install_uses_the_regular_browser_without_debugging(desktop,monkeypatch):
+    install(desktop/"ProgramFiles/Google/Chrome/Application/chrome.exe")
+    monkeypatch.setattr(browser_options,"launch_browser",lambda *a:pytest.fail("no dedicated profile"))
+    root=desktop/'普通 下载'
+    with TestClient(create_app(lab=LiteratureLab(root))) as client:
+        assert client.get('/api/v1/browser/status').json()['daily']
+        assert client.post('/api/v1/browser/daily/chrome').json()['browser']=='chrome'
+        assert client.post('/api/v1/browser/daily/not-installed').status_code==422
+        assert client.post('/api/v1/browser/daily/default',headers={'Origin':'https://untrusted.example'}).status_code==403
+    with TestClient(create_app(lab=LiteratureLab(root))) as client:
+        assert client.get('/api/v1/browser/status').json()['browser']=='chrome'
 
 
 def test_launch_reuses_only_its_own_loopback_profile(desktop, monkeypatch):

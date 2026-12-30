@@ -103,7 +103,7 @@ def test_mode_is_local_and_persistent_without_changing_other_publishers(tmp_path
     with TestClient(create_app(root=tmp_path)) as client:
         route="/api/v1/browser/sciencedirect-mode"
         for mode in ("connected","manual"):
-            assert client.post(route,json={"mode":mode}).json()["manual"]==(mode=="manual")
+            assert client.post(route,json={"mode":mode}).json()["manual"] is True
         assert client.post(route,json={"mode":"bad"}).status_code==422
         assert client.post(route,json={"mode":"connected"},headers={"Origin":"https://foreign.example"}).status_code==403
     cfg=json.loads(path.read_text("utf8"))
@@ -128,7 +128,9 @@ def test_manual_pdf_round_trip_active_gate_or_failed_legacy_record(tmp_path,monk
     cfg={"download":{"browser":{"enabled":True},"sources":["browser","openalex_oa"],
                      "sciencedirect_mode":first_mode}}
     (tmp_path/"config.local.json").write_text(json.dumps(cfg),encoding="utf8")
-    lab=LiteratureLab(tmp_path)
+    # Historical SDK state still supports manual attachment without changing desktop defaults.
+    from litgraph.downloads import DownloadAdapter
+    lab=LiteratureLab(tmp_path,downloader=DownloadAdapter(tmp_path/'legacy-adapter',cfg))
     lab._reader=ReaderService(lab,start_worker=False)
     flow=lab.reader.expansion
     monkeypatch.setattr(flow.providers,"resolve",lambda doi:{"paper":PAPER})

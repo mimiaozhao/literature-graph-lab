@@ -1,4 +1,4 @@
-"""Confirmed topic expansion; metadata discovery and verified downloads, no reading work."""
+"""Confirmed topic expansion, verified downloads and per-paper reading handoff."""
 from collections import Counter
 from copy import deepcopy
 from contextlib import contextmanager
@@ -86,6 +86,29 @@ class ExpansionService:
 
     def get(self, sid): return self.store.get(KIND, sid)
     def list(self): return self.store.list(KIND)
+    def summaries(self):
+        # Polling the history must not inflate old candidates and download traces.
+        # Each save replaces its row. A short expiry also covers out-of-process edits.
+        with self.store.tx() as db:
+            index=db.execute("SELECT id,rowid FROM records WHERE kind=? ORDER BY rowid DESC",(KIND,)).fetchall()
+        previous=getattr(self,'_summary_cache',{})
+        cache={}
+        for sid,revision in index:
+            key=(sid,revision)
+            cached=previous.get(key)
+            if cached and cached[0]>time.monotonic():
+                cache[key]=cached
+                continue
+            try:
+                state=self.get(sid)
+            except KeyError:
+                continue
+            public=self.public(state,detail=False)
+            ttl=0 if state['phase'] in ACTIVE else 15
+            cache[key]=(time.monotonic()+ttl,public)
+        self._summary_cache=cache
+        return [deepcopy(row) for _,row in cache.values()]
+
     def runnable(self):
         return [s for s in self.store.runnable_reader_records(KIND)
                 if (s.get("network_retry") or {}).get("after",0)<=time.time()]
@@ -126,6 +149,11 @@ class ExpansionService:
                 changes["ledger"]=distinct_documents(changes["ledger"])
                 changes["history_recheck"]={**s["history_recheck"],"shared_files":sum(
                     bool(row.get("shared_pdf_with")) for row in changes["ledger"].values())}
+            # A late, verified receipt can arrive during another download's status poll.
+            if "ledger" in changes and "epoch" not in changes:
+                for pid,row in s.get("ledger",{}).items():
+                    if row.get("provider")=="regular_browser" and row.get("status") in ("success","existing") and changes["ledger"].get(pid,{}).get("status") in ("failed","reserved"):
+                        changes["ledger"][pid]=row
             original=s["updated_at"]
             s.update(changes, updated_at=now())
             if s.get("history_recheck") and self.service.scheduler is None:
@@ -162,7 +190,7 @@ class ExpansionService:
         if type(n) is not int or n < 1: raise ValueError("目标篇数必须是正整数")
 
     def from_map(self,seed,direction,rows,request_id,intent):
-        """A user-approved finite citation set. No keyword discovery or automatic reading."""
+        """A user-approved finite citation set, with no keyword discovery."""
         if not rows:raise ValueError('请勾选关联论文')
         name={'references':'参考文献','citations':'后续引用','both':'双向关联'}[direction]
         topic=(seed.get('title') or seed.get('doi') or seed['id'])[:900]
@@ -174,7 +202,7 @@ class ExpansionService:
         related=dict(seed=seed['id'],direction=direction,selection_hash=intent,rows=rows)
         return self.create('引文追溯 · '+name+' · '+topic,len(rows),request_id,strategy,related=related)
 
-    def create(self, prompt, target_count=10, request_id=None, strategy=None, access_review=False,*,related=None, document_scope="all",history=None):
+    def create(self, prompt, target_count=10, request_id=None, strategy=None, access_review=False,*,models=None,related=None, document_scope="all",history=None):
         self.validate_count(target_count)
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20000:
             raise ValueError("请输入可检索的研究需求（最多20000字）")
@@ -196,7 +224,8 @@ class ExpansionService:
             parsed["document_scope"] = document_scope
         if request_id is not None and (not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 200):
             raise ValueError("INVALID_EXPANSION_REQUEST_ID")
-        fingerprint=digest([prompt,target_count,parsed]+([related['selection_hash']] if related else [])
+        from .profiles import batch_profile
+        fingerprint=digest([prompt,target_count,parsed]+([models] if models else [])+([related['selection_hash']] if related else [])
                            + ([history["selection_hash"]] if history else [])
                            + ([document_scope] if not parsed and document_scope != "all" else []))
         with self.service.lock:
@@ -210,12 +239,13 @@ class ExpansionService:
                  "creation_hash": fingerprint, "strategy": parsed,
                  "reference_date": datetime.now(timezone(timedelta(hours=8))).date().isoformat(),
                  "phase": "strategy_review" if parsed else "planning", "execution_status": "idle" if parsed else "queued",
-                 "profile_snapshot": self.service.profiles.get(), "prompt_snapshot": deepcopy(PROMPTS),
+                 "profile_snapshot": batch_profile(self.service.profiles.get(), models), "prompt_snapshot": deepcopy(PROMPTS),
                  "confirmed_revision": None, "baseline_ids": [], "round": 0, "limits": self.budget(target_count),
                  "used": {"candidates": 0, "attempts": 0, "requests": 0}, "candidates": {}, "streams": [],
                  "stream_index": 0, "receipts": [], "ledger": {}, "source_log": [], "task_id": None,
                  "pending_screen": [], "error": None, "stop_reason": None, "created_at": now(), "updated_at": now()}
             s["requested_scope"] = document_scope
+            s["auto_read"] = not history and (access_review or bool(models) or related is not None)
             if history:
                 if not parsed or related or access_review or len(history["candidates"])!=target_count:
                     raise ValueError("INVALID_HISTORY_SELECTION")
@@ -378,10 +408,10 @@ class ExpansionService:
             failed=[r["paper_id"] for r in public["results"] if r.get("retryable_in_session") and r["status"]=="failed"]
             reviewed={p for r in s["receipts"] if r.get("repair") for p in r["repair"]}
             # On large lists review the untouched failures before retrying the
-            # same ten. Never sweep in papers outside the current selection.
-            ids=sorted(failed,key=lambda pid:pid in reviewed)[:min(10,public["remaining"])]
+            # same failures. Never sweep in papers outside the current selection.
+            ids=sorted(failed,key=lambda pid:pid in reviewed)[:min(5000,public["remaining"])]
             if paper_ids is not None:
-                if (not paper_ids or len(paper_ids)>min(10,public["remaining"]) or len(paper_ids)!=len(set(paper_ids))
+                if (not paper_ids or len(paper_ids)>public["remaining"] or len(paper_ids)!=len(set(paper_ids))
                         or not set(paper_ids).issubset(failed)):
                     raise ValueError("只可复查该任务已选范围内尚未取得正文的失败项。")
                 ids=paper_ids
@@ -392,7 +422,7 @@ class ExpansionService:
 
     def retry_downloads(self, sid, expected_revision, paper_ids, request_id, *, catalog=False, repair=False, explicit_subset=False,new_sources_only=False,foreground=None):
         """Explicit retry after a source correction; historical receipts stay intact."""
-        if not request_id or len(request_id) > 200 or not 1 <= len(paper_ids) <= 10:
+        if not request_id or len(request_id) > 200 or not 1 <= len(paper_ids) <= 5000:
             raise ValueError("INVALID_RETRY_REQUEST")
         marker = ("expansion-repair:" if repair else "expansion-catalog:" if catalog else "expansion-retry:")+digest([sid, expected_revision, request_id])
         with self.service.lock:
@@ -411,7 +441,7 @@ class ExpansionService:
                     or any(not r["done"] for r in s["receipts"])):
                 raise ValueError("请在当前下载完成并暂停后重试失败项")
             ledger = self.result_ledger(s, self.unsettled_jobs(s), force_hash=True)
-            if len(ids) > s["target_count"]-self.counts({**s, "ledger": ledger})["success"]:
+            if not s.get("manual_ids") and len(ids) > s["target_count"]-self.counts({**s, "ledger": ledger})["success"]:
                 raise ValueError("RETRY_EXCEEDS_REMAINING_TARGET")
             classes = {"direct", "background"} if s["strategy"]["include_background"] else {"direct"}
             aliases = self.alias_map()
@@ -507,7 +537,7 @@ class ExpansionService:
                     self.service.scheduler.recover_task(self.tasks, s["task_id"])
                 phase = s.get("resume_phase") or ("discovering" if s["confirmed_revision"] else "planning")
                 s = self.commit(s, phase=phase, execution_status="queued" if phase in ACTIVE else "idle",
-                                resume_phase=None, manual_resume_pending=False, network_retry=None, error=None, epoch=s["epoch"]+1)
+                                resume_phase=None, restart_prompt=False, manual_resume_pending=False, network_retry=None, error=None, epoch=s["epoch"]+1)
             elif action in {"remove_request_limit", "remove_candidate_limit"}:
                 # Apply at a saved boundary, never invalidate an active model lease
                 # or let a stale in-flight step restore the former finite budget.
@@ -538,7 +568,12 @@ class ExpansionService:
         return self.public(s)
 
     def recover(self, scheduler):
-        for s in self.list():
+        with self.store.tx() as db:
+            rows=db.execute("""SELECT id FROM records WHERE kind IN ('reader_novelty','reader_expansions')
+                AND kind=? AND json_extract(data,'$.execution_status') IN ('running','queued','foreground')""",
+                (KIND,)).fetchall()
+        for ident, in rows:
+            s=self.get(ident)
             if s.get("history_recheck") and s.get("execution_status")=="foreground":
                 from litgraph.reading_bridge import owner_alive
                 owner=next((r.get("foreground") for r in s["receipts"] if not r["done"]),None)
@@ -549,7 +584,8 @@ class ExpansionService:
             s = self.recover_openalex_paging(s)
             if s.get("task_id"): scheduler.recover_task(self.tasks, s["task_id"])
             if s["phase"] in ACTIVE and s.get('execution_status') in {'queued','running'}:
-                self.save(s["id"], execution_status="queued", epoch=s["epoch"]+1, error=None)
+                self.save(s["id"], phase="paused", resume_phase=s["phase"], execution_status="paused",
+                          restart_prompt=True, restart_token=digest([s["id"],s["epoch"],"resume"]), epoch=s["epoch"]+1, error="上次运行中断，等待确认后继续。")
 
     def recover_openalex_paging(self, s):
         """Migrate a keyless saved cursor at startup using its recorded page offset."""
@@ -742,6 +778,8 @@ class ExpansionService:
             return
         if s["phase"] == "screening": return self.screen(s)
         if s["phase"] == "downloading": return self.collect(s)
+        if s.get("manual_ids") and s["phase"] == "discovering":
+            return self.finish_partial(s, "selected_candidates_exhausted")
         if s["phase"] == "waiting_sources":
             if time.time() < s.get("retry_at", 0): return
             s = self.commit(s, phase="discovering", retry_at=None)
@@ -956,6 +994,8 @@ class ExpansionService:
                     ids.append(pid)
                     ledger[pid] = {"paper_id": pid, "status": "reserved", "round": s["round"]}
                 if len(ids) == capacity: break
+            from .expansion_delivery import deliver
+            deliver(self,s,ledger)
             if not ids: self.commit(s, ledger=ledger); return
             marker = "expansion:"+digest([s["id"], s["confirmed_revision"], len(s["receipts"]), ids])
             receipt = {"request_id": marker, "paper_ids": ids, "job_id": None, "done": False}
@@ -992,7 +1032,7 @@ class ExpansionService:
         receipts = deepcopy(s["receipts"])
         receipt = next((r for r in receipts if not r["done"]), None)
         if receipt is None: self.commit(s, phase="discovering"); return
-        if not receipt.get("job_id"):
+        if not receipt.get("job_id") and not receipt.get("manual"):
             from .open_recovery import supplement_versions
             if s.get("history_recheck"):
                 from .history_recheck import supplement
@@ -1010,6 +1050,8 @@ class ExpansionService:
             receipt["job_id"] = job["id"]
             self.commit(s, receipts=receipts)
         ledger = self.result_ledger(s, [job], force_hash=True)
+        from .expansion_delivery import deliver
+        deliver(self,s,ledger)
         if job["status"] in {"queued", "running", "pausing"}:
             self.commit(s, receipts=receipts, ledger=ledger); return
         if job["status"] in {"waiting_user", "paused"}:
@@ -1021,6 +1063,13 @@ class ExpansionService:
                 ledger[pid] = {"paper_id": pid, "status": "failed", "job_id": job["id"], "error": job.get("error") or "下载未返回有效正文"}
         receipt["done"] = True
         after = receipt.get("return_state") or {"phase":"discovering"}
+        if s.get("manual_ids"):
+            if any(not part["done"] for part in receipts):
+                return self.commit(s,receipts=receipts,ledger=ledger,phase='downloading')
+            partial=any(ledger.get(pid,{}).get('status') not in ('success','existing') for pid in s['manual_ids'])
+            end='partial' if partial else 'completed'
+            return self.commit(s,receipts=receipts,ledger=ledger,phase=end,execution_status=end,
+                               stop_reason='selected_candidates_exhausted')
         credited=self.counts({**s,"ledger":ledger})
         if receipt.get("return_state") and credited["success"]+(credited["existing"] if s.get("history_recheck") else 0) >= s["target_count"]:
             after = {"phase":"completed","execution_status":"completed","stop_reason":"target_reached","resume_phase":None}
@@ -1082,6 +1131,13 @@ class ExpansionService:
         out = {k: s.get(k) for k in ("id", "revision", "prompt", "target_count", "phase", "execution_status", "round", "limits", "used",
                                       "error", "stop_reason", "retry_at", "created_at", "updated_at", "confirmed_revision")}
         out.update(counts=counts, remaining=max(0, s["target_count"]-counts["success"]), candidate_total=len(s["candidates"]))
+        out['models']={k:v for k,v in s.get('profile_snapshot',{}).get('profile',{}).get('defaults',{}).items()
+                       if k in ('model','reasoning_effort','screen_model','screen_reasoning_effort')}
+        out['reading_batch_id']=s.get('reading_batch_id')
+        if s.get('manual_ids'):
+            out['target_count']=len(s['manual_ids'])
+            out['manual_selection']=True
+            out['remaining']=sum(s['ledger'].get(pid,{}).get('status') not in ('success','existing') for pid in s['manual_ids'])
         if s.get('related'):
             out['related']=s['related']
             out['remaining']=max(0,out['remaining']-counts['existing'])

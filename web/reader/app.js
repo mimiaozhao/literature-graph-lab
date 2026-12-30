@@ -1,3 +1,4 @@
+import {batchControls,promptRecovery} from './batch_controls.js';
 import {EvidenceWorkspace} from './evidence_workspace.js?v=20261218';
 import {contextDialog,taskDialog,languageSettings} from './workbench.js?v=20261218.2';
 import {button} from './research_tools.js?v=20261218';
@@ -5,11 +6,11 @@ import {api, readerAPI} from './api.js';
 import {queueSummary} from './workflow_queue.js?v=20261212-audit';
 import {$, el, empty, list, enc, notice, action, title, remember, recalled} from './ui.js';
 import {ReadingWorkspace} from './reading.js?v=1227';
-import {ProcessingWorkspace} from './processing.js?v=0.4.0';
+import {ProcessingWorkspace} from './processing.js?v=0.6.0';
 import {DualReviewWorkspace} from './dual_reviews.js?v=1227';
-import {SettingsWorkspace} from './settings.js?v=0.4.0';
+import {SettingsWorkspace} from './settings.js?v=0.6.0';
 import {NoveltyWorkspace} from './novelty.js?v=20261218';
-import {ExpansionWorkspace} from './expansion.js?v=0.5.5';
+import {ExpansionWorkspace} from './expansion.js?v=0.6.0';
 import {LibraryWorkspace} from './library_workspace.js?v=0.4.0';
 import {citationDialog} from './citation_map.js?v=1227';
 
@@ -145,13 +146,21 @@ $('config-apply-review').hidden=true;
 const novelty = new NoveltyWorkspace({reading,openGraph});
 const expansion = new ExpansionWorkspace({onProcess:async session=>{
   navigate('processing',{push:true});
+  if(session?.reading_batch_id){
+    await processing.poll();const batch=await readerAPI('/batches/'+enc(session.reading_batch_id));
+    processing.monitor.choose(batch);return;
+  }
   if(session)await processing.selectBulk('latest',{id:session.id,title:session.prompt,
     ids:[...new Set(session.results.filter(row=>row.status==='success').map(row=>row.paper_id))]});
 },onSettings:section=>{
   navigate('settings',{push:true});
   if(section==='institution')settings.showInstitution();
 }});
-const settings = new SettingsWorkspace({onDefaults:defaults=>reviews.defaults={...defaults},onStatus:renderStatus,
+processing.models=batchControls($('process-selected').closest('.batch-toolbar'),{});
+expansion.makeModels=()=>batchControls($('expansion-create'),reviews.defaults,true);
+const settings = new SettingsWorkspace({onDefaults:defaults=>{
+  reviews.defaults={...defaults};processing.models.fill(defaults);expansion.models?.fill(defaults);
+},onStatus:renderStatus,
   onBatch:() => processing.poll(),applyReview:async()=>{}});
 
 function renderStatus(status) {
@@ -276,6 +285,7 @@ async function start() {
   reviews.profileReady=settings.load().catch(e=>notice('设置读取失败，已使用默认参数。'+e.message,true));
   readingInitialized = view === 'reading'; navigate(view);
   setInterval(()=>{if(!document.hidden&&writingViews[currentView])action(null,()=>writingViews[currentView].poll());},2500);
+  promptRecovery().catch(e=>notice('恢复检查未完成，历史任务仍保留。'+e.message,true));
   setInterval(poll,2500);setInterval(pollExpansion,2500);setInterval(pollProcessing,2500); setInterval(() => { if (!document.hidden) settings.refreshStatus().catch(() => {}); },60000);
   setInterval(pollQueue,5000);pollQueue();
   const initial = await Promise.allSettled([...(readingInitialized ? [reading.init()] : []),reviews.profileReady,settings.refreshStatus()]);

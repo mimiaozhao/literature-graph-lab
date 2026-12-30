@@ -185,20 +185,45 @@ class ReaderService:
             return result
 
     def _paper_ids(self, paper_ids):
-        ids = list(dict.fromkeys(self.lab.paper(pid)["id"] for pid in paper_ids))
-        if not 1 <= len(ids) <= 100:
-            raise ValueError("SELECT_1_TO_100_PAPERS")
+        # Resolve aliases for a single request with one SQLite snapshot.
+        with self.lab.store.tx() as db:
+            rows=db.execute("""SELECT j.value,p.id FROM json_each(?) j
+                LEFT JOIN aliases a ON a.alias=j.value
+                LEFT JOIN papers p ON p.id=coalesce(a.paper_id,j.value) ORDER BY j.key""",
+                (json.dumps(list(paper_ids)),)).fetchall()
+        if any(pid is None for _,pid in rows):
+            raise KeyError('所选文献不存在，请刷新后检查')
+        ids = list(dict.fromkeys(pid for _,pid in rows))
+        if not 1 <= len(ids) <= 5000:
+            raise ValueError("SELECT_1_TO_5000_PAPERS")
         return ids
 
-    def process(self, paper_ids, reprocess=False):
+    def process(self, paper_ids, reprocess=False, models=None, request_id=None, *, snapshot=None, origin=None):
+        from .profiles import batch_profile
         ids = self._paper_ids(paper_ids)
-        missing = [pid for pid in ids if not self.lab.primary_file(pid, force_hash=True)]
-        if missing:
-            names = [self.lab.paper(pid).get("title") or pid for pid in missing[:5]]
-            raise ValueError("所选文献没有已核验的可用 PDF，未创建处理任务："+"；".join(names)
-                             +(f"（共 {len(missing)} 篇）" if len(missing)>5 else ""))
+        config = batch_profile(snapshot or self.profiles.get(), models)
+        # PDF validation takes place per item in reading.create, outside the UI lock.
+        if len(ids)==1 and not origin and not request_id and not self.lab.primary_file(ids[0]):
+            raise ValueError("所选文献没有已核验的可用 PDF，未创建处理任务")
         with self.lock:
-            batches = self.batches()
+            with self.lab.store.tx() as db:
+                rows=db.execute("""SELECT data FROM records WHERE kind='reader_batches' AND
+                  (json_extract(data,'$.status') IN ('queued','running','waiting_user','paused')
+                   OR json_extract(data,'$.origin')=? OR json_extract(data,'$.process_request')=?)""",
+                  (origin,request_id)).fetchall()
+            batches=[json.loads(row[0]) for row in rows]
+            if request_id:
+                old = next((b for b in batches if b.get('process_request')==request_id),None)
+                if old:
+                    if old.get('requested_ids')!=ids or old.get('reprocess')!=reprocess or old.get('requested_models')!=models:
+                        raise ValueError('请求标识已用于另一批文献')
+                    return old
+            owner = next((b for b in batches if origin and b.get('origin')==origin),None)
+            if owner:
+                ids=[i for i in ids if i not in owner['paper_ids']]
+                if not ids or owner['status']=='cancelled':
+                    return owner
+            requested = ids[:]
             for batch in batches:
                 if batch["kind"] == "process" and batch["status"] in {"queued", "running", "waiting_user", "paused"} and batch.get("reprocess", False) == reprocess and set(batch["paper_ids"]) == set(ids):
                     return batch
@@ -208,8 +233,16 @@ class ReaderService:
                 settled = {self.lab.canonical_paper_id(i['paper_id']) for i in batch.get('items', []) if i['status'] in {'completed', 'failed', 'skipped'}}
                 occupied = {self.lab.canonical_paper_id(pid) for pid in batch['paper_ids']} - settled
                 if occupied.intersection(ids):
-                    raise ValueError('所选文献已有未结束的处理任务，请查看或继续原任务：'+batch['id'])
-            return self._new_batch("process", ids, reprocess=reprocess, profile_snapshot=self.profiles.get())
+                    ids = [x for x in ids if x not in occupied]
+                    if not ids:
+                        return batch
+            if owner:
+                status = 'queued' if owner['status'] in ('completed','partial','failed') else owner['status']
+                saved=self.save_batch(owner['id'],paper_ids=owner['paper_ids']+ids, status=status)
+                self.scheduler.wake()
+                return saved
+            return self._new_batch("process",ids,reprocess=reprocess,profile_snapshot=config,origin=origin,
+                                   requested_ids=requested,process_request=request_id,requested_models=models)
 
     def download(self, paper_ids, process=False, session_id=None):
         if session_id:
@@ -262,7 +295,7 @@ class ReaderService:
                         batch.pop('result',None)
                         batch.pop('download_counts',None)
                         batch['items']=[i for i in batch['items'] if i['paper_id'] not in missing or i.get('task_id')]
-                batch.update(status="queued", error=None)
+                batch.update(status="queued", error=None,restart_prompt=False)
                 for item in batch.get("items", []):
                     if item.get("task_id") and self.scheduler.active_batch_id != batch_id and not self.scheduler.task_active(item['task_id']):
                         self.scheduler.recover_task(self.lab.reading, item["task_id"])

@@ -152,6 +152,7 @@ class DownloadAdapter:
         self.config = config or {}
         self.settings = self.config.get("download", {})
         self.browser_settings = self.settings.get("browser", {})
+        self.daily = False
         self._browser_client = None
         self._browser_choice = None
         self._browser_lock = threading.RLock()
@@ -171,6 +172,7 @@ class DownloadAdapter:
 
     @property
     def manual_sciencedirect(self):
+        if self.daily: return True
         mode = self.settings.get("sciencedirect_mode", "auto")
         if mode != "auto":
             return mode == "manual"
@@ -195,6 +197,8 @@ class DownloadAdapter:
                 "browser_label": browser_label(self._browser_choice, self.browser_settings)}
 
     def browser_status(self):
+        if self.daily:
+            return {"status":"regular","daily":True,"browser":self.settings.get("daily_browser","default")}
         with self._browser_lock:
             if not self.browser_settings.get("enabled"):
                 return {"status": "disabled"}
@@ -212,6 +216,10 @@ class DownloadAdapter:
         return client.inspect_paper(paper)
 
     def connect_browser(self, browser=None):
+        if self.daily:
+            from .browser_options import BROWSERS
+            self.settings['daily_browser']=browser if browser in BROWSERS else 'default'
+            return self.browser_status()
         from .browser_downloads import node_binary
         from .browser_options import BROWSERS, launch_browser
         with self._browser_lock:
@@ -249,6 +257,8 @@ class DownloadAdapter:
             return result
 
     def open_library(self,platform_id,request_id):
+        if self.daily:
+            return {"status":"not_required","entry_kind":"manual"}
         if platform_id == "elsevier" and self.manual_sciencedirect:
             return {"status":"not_required","entry_kind":"manual"}
         with self._browser_lock:
@@ -321,7 +331,7 @@ class DownloadAdapter:
     @property
     def scihub_enabled(self):
         permitted=self.settings.get("sources")
-        return (self.settings.get("strategy")=="campus_then_scihub"
+        return (self.settings.get("strategy","scihub_then_browser" if self.daily else "legal_only") in ("campus_then_scihub","scihub_then_browser")
                 and (permitted is None or "scihub" in permitted))
 
     def download(self, paper: dict, out_dir: Path, *, phase="auto", stop_requested=None, public_retry=None, repair=None) -> dict:
@@ -350,6 +360,20 @@ class DownloadAdapter:
                         paper={**paper,"_prior_oa_urls":links}
                 if cached:
                     result=cached
+                elif self.daily and public_retry is not None:
+                    from .open_version import retry_links
+                    permitted=set(retry_links(paper,{"status":"failed"},self.settings.get("sources")))
+                    url=next((v for v in public_retry if v in permitted),None)
+                    result={**self._base(paper),"regular_handoff":bool(url),"regular_copy":url,
+                            "error":"regular_browser_required" if url else "no_eligible_public_version"}
+                elif self.daily and not (repair or {}).get('local_only'):
+                    # A browser handoff is owned by the durable job, never a debug window.
+                    if self.scihub_enabled and work_kind(paper) not in {"book","chapter","thesis"} and not any(eprint_record_url(v) for v in repository_urls(paper)):
+                        result=self._with_fallback(paper,out_dir,"priority",stop_requested)
+                    else:
+                        result={**self._base(paper),"error":"regular_browser_required"}
+                    if result.get('status') not in {'success','interrupted','cancelled','paused'}:
+                        result['regular_handoff']=True
                 elif repair is not None:
                     # Repair jobs use the approved publisher session and normal
                     # open sources only. A login on one site cannot stall the batch.
@@ -497,6 +521,8 @@ class DownloadAdapter:
     def _with_fallback(self,paper,out_dir,phase,stop_requested):
         doi=normalize_doi(paper.get("doi") or (paper.get("ids") or {}).get("doi"))
         paper={**paper,"doi":doi}
+        if phase=="priority":
+            return self._skill_attempt(paper,out_dir,stop_requested,doi,self._base(paper),False)
         allowed=self.settings.get('sources')
         publisher=browser_publisher(paper)
         browser=(self.browser_settings.get('enabled') and publisher
@@ -527,12 +553,16 @@ class DownloadAdapter:
             # A title-only fallback could silently substitute a journal article for a thesis.
             return first
         if stop_requested and stop_requested():return {"status":"interrupted"}
+        return self._skill_attempt(paper,out_dir,stop_requested,doi,first,campus_first)
+
+    def _skill_attempt(self,paper,out_dir,stop_requested,doi,first,campus_first):
+        if stop_requested and stop_requested():return {"status":"interrupted"}
         out=Path(out_dir).resolve()
         staging=out/".unverified"
         staging.mkdir(parents=True,exist_ok=True)
         candidate=staging/(uuid.uuid4().hex+".pdf")
         attempts=list(first.get('attempts',[]))
-        if not attempts:
+        if not attempts and not self.daily:
             attempts.append({"provider":"primary","status":first["status"],"error":first.get("error") or "no_verified_pdf_available"})
         started=time.perf_counter()
         timeout=min(45,max(1,float(self.settings.get('scihub_timeout',24))))

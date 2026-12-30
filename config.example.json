@@ -14,7 +14,9 @@
   "download": {
     "proxy": "",
     "timeout": 35,
-    "strategy": "legal_only",
+    "strategy": "scihub_then_browser",
+    "daily_browser": "default",
+    "daily_wait_seconds": 35,
     "sciencedirect_mode": "auto",
     "browser": {
       "enabled": false,

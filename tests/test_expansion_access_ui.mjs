@@ -45,8 +45,17 @@ test('platform table counts full candidate inventory and waits for an explicit c
  const {session,root,panel}=setup(t),calls=[];globalThis.fetch=async(url,options)=>{calls.push([url,JSON.parse(options.body)]);return {ok:true,json:async()=>({...session,phase:'discovering'})};};
  panel.render(session);assert.equal(calls.length,0);assert.match(root.textContent,/全部候选/);assert.match(root.textContent,/64/);
  const choice=nodes(root,'input')[0];choice.checked=true;choice.onchange();
- await nodes(root,'button').find(b=>b.textContent==='确认下载范围并继续').onclick();
+ await nodes(root,'button').find(b=>b.textContent==='在所选范围内自动筛选').onclick();
  assert.equal(calls.length,1);assert.ok(calls[0][0].endsWith('/platforms/select'));assert.deepEqual(calls[0][1].platform_ids,['wiley']);
+});
+test('the direct action includes every selected paper across pages without screening',async t=>{
+ const {session,root,panel}=setup(t),calls=[];
+ session.platforms[0].paper_ids=Array.from({length:120},(_,i)=>'p'+i);
+ globalThis.fetch=async(url,opts)=>{calls.push(JSON.parse(opts.body));return {ok:true,json:async()=>({...session,phase:'downloading'})};};
+ panel.render(session);
+ nodes(root,'button').find(b=>b.textContent==='全选平台').onclick();
+ await nodes(root,'button').find(b=>b.textContent==='下载并解读已选 120 篇').onclick();
+ assert.equal(calls.length,1);assert.equal(calls[0].manual,true);assert.equal(new Set(calls[0].paper_ids).size,120);
 });
 test('round evaluation sends the user requirements without starting discovery',async t=>{
  const {session,root,panel}=setup(t),calls=[];session.phase='round_review';
@@ -62,7 +71,7 @@ test('bulk selection spans pages and submits only the confirmed paper subset',as
  panel.render(session);
  const button=label=>nodes(root,'button').find(b=>b.textContent===label);
  button('全选平台').onclick();button('全不选所选平台文献').onclick();
- const submit=button('确认下载范围并继续');assert.equal(submit.disabled,true);
+ const submit=button('在所选范围内自动筛选');assert.equal(submit.disabled,true);
  const row=id=>nodes(panel.paperChoice({paper_id:id,title:id}),'input')[0];
  const one=row('first');one.checked=true;one.onchange();assert.equal(submit.disabled,false);
  button('全选所选平台文献').onclick();const two=row('second');two.checked=false;two.onchange();

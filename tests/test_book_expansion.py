@@ -19,7 +19,7 @@ from litreader.expansion import ExpansionService
 from litreader.expansion_models import ScreeningResult
 from litreader.service import ReaderService
 from litreader.structured_output import screen_wire_schema
-from test_repository_download import RECORD, FILE, HTML, sample_pdf, mock_worker
+from test_repository_download import RECORD, FILE, HTML, sample_pdf, mock_worker, simulated_browser
 
 ISBN = "9781003218654"
 TITLE = "Applied Methods for Structural Mechanics"
@@ -256,6 +256,7 @@ def test_isbn_expansion_full_path_and_existing_record(service,monkeypatch):
     pdf="https://cdn.example/book.pdf"
     landing=f'<meta name="citation_pdf_url" content="{pdf}"><meta name="citation_doi" content="{DOI}"><meta name="citation_title" content="{TITLE}">'
     calls=mock_worker(monkeypatch,{url:landing,pdf:volume()})
+    simulated_browser(lab,calls,{pdf:volume()})
     route="/api/v1/reader/expansions"
     bad=client.post(route,json={"prompt":"ISBN 9781003218653"})
     assert bad.status_code==422
@@ -316,6 +317,7 @@ def test_legacy_catalog_selection_is_explicit_scoped_and_ends_at_original_bounda
     request={"expected_revision":s["revision"],"paper_ids":[data["id"]],"request_id":"attempt-1"}
     assert api.post(action,json={**request,"paper_ids":[other["id"]]}).status_code==422
     calls=mock_worker(monkeypatch,{BOOK["urls"]["landing"]:volume()})
+    simulated_browser(lab,calls,{BOOK["urls"]["landing"]:volume()})
     assert api.post(action,json=request).status_code==200
     assert api.post(action,json=request).status_code==200
     for _ in range(100):
@@ -324,7 +326,7 @@ def test_legacy_catalog_selection_is_explicit_scoped_and_ends_at_original_bounda
         flow.step(s)
         time.sleep(.01)
     assert s["phase"]=="round_review" and s["execution_status"]=="waiting_user"
-    assert flow.counts(s)["success"]==1 and len(calls)==1
+    assert flow.counts(s)["success"]==1 and calls==[BOOK["urls"]["landing"]]*2
     assert s["candidates"][data["id"]]["classification"]=="uncertain"
     assert len(s["receipts"])==1 and s["used"]["attempts"]==1 and not lab.reading.list()
     assert api.post(action,json=request).json()["counts"]["success"]==1
@@ -409,6 +411,7 @@ def test_direct_repository_link_uses_confirmation_and_downloads_once(service,mon
     lab,api=service
     flow=lab.reader.expansion
     calls=mock_worker(monkeypatch,{RECORD:HTML,FILE:sample_pdf()})
+    simulated_browser(lab,calls,{FILE:sample_pdf()})
     monkeypatch.setattr(flow,"generate",lambda *a:pytest.fail("identifier must not ask model to search"))
     s=api.post("/api/v1/reader/expansions",json={"prompt":RECORD,"document_scope":"thesis","access_review":False}).json()
     assert not calls and s["phase"]=="strategy_review"
