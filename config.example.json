@@ -15,6 +15,7 @@
     "proxy": "",
     "timeout": 35,
     "strategy": "legal_only",
+    "sciencedirect_mode": "auto",
     "browser": {
       "enabled": false,
       "endpoint": "ws://127.0.0.1:9222/devtools/browser",

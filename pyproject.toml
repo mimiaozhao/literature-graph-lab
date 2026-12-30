@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "literature-graph-lab"
-version = "0.5.0"
+version = "0.5.5"
 description = "Local citation graphs, scholarly PDF adapters, and evidence-aware lineage tracing"
 requires-python = ">=3.12"
 dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "networkx>=3.3,<4", "scikit-learn>=1.5,<2", "scipy>=1.13,<2", "httpx>=0.27,<1", "pymupdf>=1.24,<2", "python-multipart>=0.0.20", "scansci-pdf==1.18.0", "psutil>=7,<8", "jsonschema>=4.23,<5"]

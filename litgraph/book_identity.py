@@ -71,6 +71,36 @@ def _coverage(doc, pages):
     return "book_structure_unverified"
 
 
+def _chapter_headers(doc,paper,title,expected,first):
+    """A repeated chapter heading can identify its own DOI after an unnumbered title page."""
+    authors=paper.get("authors") or []
+    if (not expected or len(title)<25 or not authors or not _author_match(authors[0],first[:1800])
+            or not re.search(r"(?im)^\s*(?:chapter\b|第[一二三四五六七八九十\d]+章)",first[:200])):
+        return []
+    evidence=[]
+    for i in range(1,min(10,doc.page_count)):
+        page=doc[i]
+        if re.search(r"(?im)^\s*(?:references|bibliography|参考文献)\s*$",page.get_text()):
+            break
+        for x0,y0,x1,y1,block,*_ in page.get_text("blocks",flags=0):
+            if y0<0 or y1>page.rect.height*.13 or len(block)>500:
+                continue
+            lines=[line.strip() for line in block.splitlines() if line.strip()]
+            if len(lines)<2 or not re.match(r"(?i)^doi\s*[:：]",lines[-1]):
+                continue
+            match=_DOI.fullmatch(lines[-1])
+            if not match:
+                continue
+            heading=" ".join(lines[:-1])
+            printed=norm_title(heading)
+            if printed!=title and not (heading.endswith(("…","...")) and len(printed)>=32 and title.startswith(printed)):
+                return []
+            if normalize_doi(match[1])!=expected:
+                return []
+            evidence.append(i+1)
+    return sorted(set(evidence)) if len(set(evidence))>=2 else []
+
+
 def validate_book(path, paper, info, source_url=""):
     kind = work_kind(paper)
     if preview_url(source_url):
@@ -105,9 +135,16 @@ def validate_book(path, paper, info, source_url=""):
             if title_page == 2:
                 chapter_dois.update(normalize_doi(m[1].rstrip(".,;)]")) for m in _DOI.finditer(front[1]))
             if expected:
+                header_pages=[]
+                if not chapter_dois and not linked:
+                    header_pages=_chapter_headers(doc,paper,title,expected,front[title_page-1])
+                    if header_pages:
+                        chapter_dois.add(expected)
                 if chapter_dois != {expected} or (linked and linked != {expected}):
                     return {"error":"chapter_doi_mismatch"}
                 proof = {"kind":"chapter_doi","doi":expected}
+                if header_pages:
+                    proof["doi_header_pages"]=header_pages
             else:
                 authors = paper.get("authors") or []
                 numbers,_ = _book_identifiers(front)
@@ -141,7 +178,7 @@ def validate_book(path, paper, info, source_url=""):
                 proof["verified_isbns"] = matched
             if actual_edition:
                 proof["edition"] = actual_edition
-    proof["pages"] = sorted({title_page, proof.get("imprint_page") or title_page})
+    proof["pages"] = sorted({title_page, proof.get("imprint_page") or title_page,*proof.get("doi_header_pages",[])})
     return {"valid":True, "identity_status":"verified", "error":"", "identity_evidence":proof}
 
 

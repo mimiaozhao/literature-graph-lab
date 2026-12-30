@@ -27,6 +27,7 @@ export class ExpansionAccessPanel {
     if(this.sessionID!==s.id){this.sessionID=s.id;this.requirements='';this.selected=new Set();this.omitted=new Set();this.requests.clear();this.snapshot=null;}
     const openings=s.platform_openings||[],rows=s.platforms||[];
     const key=JSON.stringify([s.id,s.revision,s.phase,s.round,s.access_snapshot,s.counts.success,openings,
+      this.failedKey(s),
       rows.map(x=>[x.id,x.total,x.accepted,x.unscreened,x.login_kind,x.institution_name])]);
     if(this.key===key)return;this.key=key;
     if(this.snapshot!==s.access_snapshot||s.access_selection){
@@ -50,7 +51,9 @@ export class ExpansionAccessPanel {
     const opened=openings.filter(x=>['opened','reused'].includes(x.status)).length;
     const institution=rows.find(x=>x.institution_name)?.institution_name;
     if(s.phase==='opening_platforms')this.root.append(el('p','',`正在准备机构登录页 ${opened}/${openings.length}，请在已连接的浏览器中登录。`));
-    if(s.phase==='access_review')this.root.append(el('p','',s.scihub_fallback?
+    if(s.phase==='access_review'&&rows.some(row=>row.login_kind==='manual')){
+      this.root.append(el('p','','请勾选要检索的平台。ScienceDirect 会先查找公开全文，找不到的论文可在下载结果中筛选“待手动获取”。'));
+    }else if(s.phase==='access_review')this.root.append(el('p','',s.scihub_fallback?
       '选择本轮要下载的平台及论文。学校通道失败时自动尝试 Sci-Hub，仅在勾选范围内补位。':
       `请选择可访问的平台。${institution?'当前机构为'+institution+'。':''}开放获取平台无需登录。`));
     const checks=new Map(),platformFor=new Map();
@@ -94,6 +97,8 @@ export class ExpansionAccessPanel {
         settings.type='button';
         settings.onclick=()=>this.workspace.onSettings('institution');
         platform.append(el('small','help','需要学校提供的机构认证入口。'),settings);
+      }else if(row.login_kind==='manual'){
+        platform.append(el('small','help','日常浏览器模式，不自动打开验证页。'));
       }else if(row.login_kind==='repository'){
         platform.append(el('small','help','机构库可直接检索，部分全文可能受限。'));
       }else platform.append(el('small','help',row.login_kind==='open_access'?'开放获取，无需机构登录':'机构入口待核实'));
@@ -179,7 +184,26 @@ export class ExpansionAccessPanel {
     if(state?.status!=='connected'&&!await this.workspace.startPrompt.ask('已连接，打开机构登录页',{requireConnection:true}))return;
     return this.apply('platforms/open',{expected_revision:s.revision,platform_ids},s.id);
   }
+  failedKey(s){
+    if(s.phase!=='round_review'||s.execution_status!=='waiting_user')return [];
+    return (s.results||[]).filter(row=>row.status==='failed'&&row.retryable_in_session)
+      .map(row=>[row.paper_id,row.job_id]);
+  }
   roundChoice(s){
+    const failed=this.failedKey(s),count=Math.min(failed.length,10,s.remaining||0);
+    if(count){
+      const check=el('section','expansion-round-choice');
+      const button=el('button','button secondary','复查失败项（'+count+'）');
+      button.type='button';
+      const key=JSON.stringify(['recheck',s.id,s.revision,s.round,failed]);
+      button.onclick=()=>action(button,()=>this.apply('recheck-failed',{
+        expected_revision:s.revision,expected_round:s.round,request_id:this.requestID(key)
+      },s.id));
+      check.append(el('h3','','已选论文中还有 '+failed.length+' 篇未取得全文'),
+        el('p','help','先核对本机文件，再检查公开来源和已连接的校园浏览器。需要验证时跳过该篇，复查后仍由你决定是否开启下一轮。'+
+          (count<failed.length?'本次最多复查 '+count+' 篇，优先处理尚未复查的论文。':'')),button);
+      this.root.append(check);
+    }
     const box=el('section','expansion-round-choice');box.append(el('h3','',`是否需要第${s.round+1}轮检索？`),
       el('p','',`已取得新增全文 ${s.counts.success}/${s.target_count} 篇，还差 ${s.remaining} 篇。你可以继续原范围的后续结果，或提出范围调整要求。下一轮不会自动启动。`));
     const label=el('label','','下一轮要求'),input=el('textarea');input.rows=3;input.maxLength=12000;input.value=this.requirements;input.placeholder='例如：先判断是否需要扩大；保留研究对象，允许更宽年份，只选我能访问的平台……';label.append(input);box.append(label);

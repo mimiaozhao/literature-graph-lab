@@ -11,7 +11,7 @@ from .zotero_import import ZoteroImportMixin
 
 class LiteratureLab(LibraryMixin, ZoteroImportMixin, GraphDownloadMixin, JobMixin):
     """Shared SDK, CLI and HTTP service. All durable state lives under root."""
-    def __init__(self,root=None,*,providers=None,downloader=None):
+    def __init__(self,root=None,*,providers=None,downloader=None,recover_background=True,download_only=False):
         self.root=Path(root or ROOT).resolve();self.state=self.root/".state"
         for f in (self.state,self.root/"downloads",self.root/"exports",self.root/"uploads"): f.mkdir(parents=True,exist_ok=True)
         self.config=load_config(self.root);self.store=Store(self.state/"literature.sqlite3")
@@ -23,9 +23,15 @@ class LiteratureLab(LibraryMixin, ZoteroImportMixin, GraphDownloadMixin, JobMixi
             downloader=DownloadAdapter(self.state/"scansci",self.config)
         self.providers=providers;self.downloader=downloader
         self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="litgraph")
-        self._lock=threading.RLock();self._futures={};self._recover()
+        self._lock=threading.RLock();self._futures={}
+        if download_only:
+            self.reading=None
+            self.review=None
+            return
+        if recover_background:
+            self._recover()
         from .reading_bridge import ReadingService
-        self.reading=ReadingService(self)
+        self.reading=ReadingService(self,recover_background=recover_background)
         from review_writing.service import ReviewService
         self.review=ReviewService(self)
     def paper(self,paper_id):
@@ -267,7 +273,7 @@ class LiteratureLab(LibraryMixin, ZoteroImportMixin, GraphDownloadMixin, JobMixi
                 if not active:break
                 wait_futures(active)
         self.executor.shutdown(wait=wait)
-        self.reading.close(wait=wait)
-        self.review.close(wait=wait)
+        if self.reading is not None:self.reading.close(wait=wait)
+        if self.review is not None:self.review.close(wait=wait)
         close_downloader = getattr(self.downloader, "close", None)
         if close_downloader: close_downloader()

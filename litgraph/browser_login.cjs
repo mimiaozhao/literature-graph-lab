@@ -23,8 +23,10 @@ function loginPageEvidence() {
   const url=new URL(location.href);
   const authRoute=/\/(?:login|signin|sign-in|sign_in|auth|authenticate|sso|shibboleth)(?:\/|$)/i.test(url.pathname);
   const headingPrompt=prompt.test(heading);
+  const verification=/are you a robot|(?:confirm|verify) (?:that )?you are (?:a )?human|complet(?:e|ing) the captcha challenge|请完成(?:人机|安全)验证/i;
+  const verification_visible=verification.test(heading)||dialogs.some(d=>verification.test(d.querySelector('h1,h2')?.innerText||''));
   const confirmed=document.readyState==='complete'&&(password||((headingPrompt||dialogPrompt)&&(selector||loginForm||authRoute)));
-  return {confirmed,ready_state:document.readyState,url:`${url.protocol}//${url.host}${url.pathname}`,
+  return {confirmed:confirmed&&!verification_visible,verification_visible,ready_state:document.readyState,url:`${url.protocol}//${url.host}${url.pathname}`,
     password_form_visible:password,institution_selector_visible:selector,login_form_visible:loginForm,
     login_heading:headingPrompt,login_dialog:dialogPrompt,auth_route:authRoute};
 }
@@ -50,6 +52,10 @@ async function reviewLogin(worker,request,result,{remaining,clock=()=>performanc
         // No redirect, generic institution access button, or article-body word
         // can substitute for visible evidence of an actual authentication step.
         const committed=!!evidence?.url&&safeUrl(evidence.url)===safeUrl(target.url);
+        if(committed&&evidence.verification_visible){
+          await worker.releaseSession?.(target.targetId);
+          return {outcome:'verification',evidence:{blocked:true,location:'login_page'}};
+        }
         if(committed&&evidence.confirmed)return {outcome:'login',evidence};
         last={outcome:'unconfirmed',reason:committed?'no_visible_login_gate':'navigation_not_committed',url:safeUrl(target.url),ready_state:evidence?.ready_state};
         if(committed&&/^https:\/\/(?:www\.)?sciencedirect\.com\//i.test(target.url)) {

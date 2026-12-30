@@ -1,10 +1,10 @@
-param([switch]$Check, [string]$Python)
+param([switch]$Check, [string]$Python, [switch]$SkipPlugin)
 $ErrorActionPreference = 'Stop'
 function Read-LocalJson([string]$Url) {
     $request = [System.Net.HttpWebRequest]::Create($Url)
     $request.Proxy = $null
     $request.AllowAutoRedirect = $false
-    $request.Timeout = 30000
+    $request.Timeout = 60000
     $response = $request.GetResponse()
     try {
         $reader = New-Object System.IO.StreamReader($response.GetResponseStream(), [Text.Encoding]::UTF8)
@@ -22,7 +22,7 @@ try {
         & '.\.venv\Scripts\python.exe' -X utf8 -m litreader.desktop --ensure-only | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Service startup failed. Inspect .state/server.stderr.log.' }
     }
-    $health = [ordered]@{library=@{ready=$false}; zotero=@{ready=$false}; codex=@{ready=$false}; browser=@{ready=$null}; url=$null}
+    $health = [ordered]@{library=@{ready=$false}; zotero=@{ready=$false}; codex=@{ready=$false}; plugin=@{ready=$false}; browser=@{ready=$null}; url=$null}
     try {
         if (-not (Test-Path -LiteralPath '.state/server.json')) { throw 'Run deploy.ps1 without -Check to install and start the library.' }
         $state = Get-Content -Raw -Encoding UTF8 -LiteralPath '.state/server.json' | ConvertFrom-Json
@@ -30,10 +30,16 @@ try {
         $info = Read-LocalJson "$base/api/v1/health"
         if ($info.status -ne 'ok' -or [IO.Path]::GetFullPath($info.root) -ne [IO.Path]::GetFullPath($PSScriptRoot)) { throw 'Unexpected project instance' }
         $schema = Read-LocalJson "$base/openapi.json"
-        if (-not $schema.paths.'/api/v1/imports/zotero/status' -or -not $schema.paths.'/api/v1/browser/options') {
+        if (-not $schema.paths.'/api/v1/imports/zotero/status' -or -not $schema.paths.'/api/v1/browser/options' -or
+            -not $schema.paths.'/api/v1/browser/open-regular' -or -not $schema.paths.'/api/v1/reader/expansions/{sid}/manual-pdf') {
             throw 'This project is running an older version. Run stop.ps1 after pending jobs finish, then deploy.ps1.'
         }
-        $health.library = @{ready=$true; version=$info.version}
+        if ($info.version -ne '0.5.5') { throw 'An older instance is active. When its queue is idle, run stop.ps1 and deploy.ps1.' }
+        $papers = Read-LocalJson "$base/api/v1/reader/library?limit=1"
+        $history = Read-LocalJson "$base/api/v1/reader/expansions"
+        $map = Read-LocalJson "$base/api/v1/reader/knowledge/corpus-tree?summary=true"
+        $health.library = @{ready=$true; version=$info.version; papers=$papers.total; history=@($history.sessions).Count; map_available=($null -ne $map.snapshot); free_gb=[math]::Round(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($PSScriptRoot))).AvailableFreeSpace / 1GB, 2)}
+        if ($health.library.free_gb -lt 2) { $health.library.warning='Free up disk space before preparing reading packages. Restart the service with at least 2 GiB free.' }
         $health.url = "$base/reader/?view=library"
     } catch { $health.library.message = $_.Exception.Message }
     if ($health.library.ready) {
@@ -52,6 +58,7 @@ try {
             $options = Read-LocalJson "$base/api/v1/browser/options"
             $installed = @($options.browsers | Where-Object { $_.available } | ForEach-Object { $_.id })
             $health.browser = @{ready=($options.node_available -and $installed.Count -gt 0); node_available=$options.node_available; options=$installed}
+            $health.browser.sciencedirect_manual = [bool]$options.sciencedirect_manual
             if (-not $options.node_available) { $health.browser.message = 'Install Node.js for optional institutional browser access.' }
             elseif (-not $installed.Count) { $health.browser.message = 'Install a supported Chromium browser for optional institutional sign-in.' }
         } catch { $health.browser.message = $_.Exception.Message }
@@ -61,12 +68,23 @@ try {
             if (-not $status.installed) { $health.codex.message = 'Install Codex CLI and restart the service, then run -Check.' }
             elseif (-not $status.ready) { $health.codex.message = 'Complete codex login with your account, then run -Check.' }
         } catch { $health.codex.message = $_.Exception.Message }
+        if ($SkipPlugin) {
+            $health.plugin = @{ready=$null; skipped=$true}
+        } else {
+            try {
+                $pluginArgs = @()
+                if (-not $Check) { $pluginArgs += '--install' }
+                $raw = & '.\.venv\Scripts\python.exe' -X utf8 -B '.\codex-literature-plugin\manager.py' @pluginArgs
+                $health.plugin = ($raw -join [Environment]::NewLine) | ConvertFrom-Json
+                if ($null -eq $health.plugin) { throw 'Plugin check returned no result.' }
+            } catch { $health.plugin = @{ready=$false;message=$_.Exception.Message} }
+        }
     } else { $health.codex.message = 'Executor cannot be checked until the library is running.' }
     $health | ConvertTo-Json -Depth 4
     if (-not $health.library.ready) { exit 1 }
-    if (-not ($health.codex.ready -and $health.zotero.ready)) { exit 2 }
+    if (-not ($health.codex.ready -and $health.zotero.ready -and ($SkipPlugin -or $health.plugin.ready))) { exit 2 }
 } catch {
-    @{library=@{ready=$false;message=$_.Exception.Message};url=$null;zotero=@{ready=$null};codex=@{ready=$null}} | ConvertTo-Json -Depth 4
+    @{library=@{ready=$false;message=$_.Exception.Message};url=$null;zotero=@{ready=$null};codex=@{ready=$null};plugin=@{ready=$false}} | ConvertTo-Json -Depth 4
     exit 1
 } finally { Pop-Location }
 exit 0

@@ -84,7 +84,7 @@ def package_lock(path, *, wait=True):
 
 
 class ReadingService:
-    def __init__(self, lab):
+    def __init__(self, lab, *, recover_background=True):
         from litreading.backend import ReadingBackend
         self.lab, self.store = lab, lab.store
         self.root = lab.root / "readings"
@@ -94,10 +94,15 @@ class ReadingService:
         self.lock = threading.RLock()
         self.futures = {}
         self.closed = False
+        if not recover_background:
+            return
         # Waiting for generation needs no active worker. Only recover abandoned local work.
         with self.store.tx() as db:
             pending=db.execute("""SELECT data FROM records WHERE kind='reading_tasks'
                 AND json_extract(data,'$.status') IN ('queued','preparing','indexing') ORDER BY rowid""").fetchall()
+        # Opening the reader must not immediately refill a nearly full volume
+        # with queued PDF extraction work. Keep the queue for a later startup.
+        can_recover = not pending or self._has_workspace_space()
         for raw, in pending:
             task=json.loads(raw)
             if task["status"] in ("preparing", "indexing") and not owner_alive(task):
@@ -106,7 +111,7 @@ class ReadingService:
                     changed=db.execute("UPDATE records SET data=? WHERE kind='reading_tasks' AND id=? AND data=?",
                                        (dumps(task),task["id"],raw))
                     if not changed.rowcount:continue
-            if task["status"] == "queued":
+            if task["status"] == "queued" and can_recover:
                 self._schedule(task["id"])
         for handoff in self.store.list("reading_handoffs"):
             if handoff["status"] != "completed":
@@ -257,6 +262,9 @@ class ReadingService:
             self._schedule(task["id"])
         return {"reading": self.get(match["id"]), "task": self.task(task["id"]) if task else None}
 
+    def _has_workspace_space(self):
+        return shutil.disk_usage(self.root).free >= 2 * 1024**3
+
     def _schedule(self, tid):
         with self.lock:
             if self.closed:
@@ -283,6 +291,10 @@ class ReadingService:
                 db.execute("BEGIN IMMEDIATE")
                 task = self._tx_get(db, "reading_tasks", tid)
                 if task["status"] != "queued":
+                    return
+                if not self._has_workspace_space():
+                    task.update(status="needs_attention", error="文献库所在磁盘可用空间不足 2 GB，已停止准备阅读包。释放空间后可重试。", updated_at=now())
+                    self._tx_put(db, "reading_tasks", task)
                     return
                 task.update(status="indexing" if task["stage"] == "index" else "preparing", **process_identity(), updated_at=now())
                 self._tx_put(db, "reading_tasks", task)

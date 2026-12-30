@@ -81,6 +81,7 @@ def _strip_period_spacing(match):
 def normalize_publication_text(text):
     """Repair typographic breaks within a labelled DOI, never concatenate arbitrary page text."""
     text = unicodedata.normalize("NFKC", text)
+    text = re.sub(r"(?i)\b(https?://)www\.doi\.org/(?=10\.\d{4,9}/)",r"\1doi.org/",text)
     text = re.sub(r"(?im)^\s*Digital Object Identifier\s*:?\s*(?=10\.\d{4,9}/)", "DOI: ", text)
     # CNKI PDFs sometimes set each dot with spacing. Limit this transformation
     # to the DOI field on its own line (avoid consuming subsequent sentences).
@@ -104,3 +105,78 @@ def exact_title_layout(title, front):
     if len(title) < 10 or not (re.search(r"[\u3400-\u9fff]", title) or re.search(r"\b[a-z]{1,2} \d \w", title)):
         return False
     return title.replace(" ", "") in front[:1900].replace(" ", "")
+
+
+_SCI_ADV_FOOTER=re.compile(
+    r"(?P<author>[\w'’\-‐‑. ]{2,45})\s+et\s+al\.,\s*Sci\.\s*Adv\.\s*"
+    r"(?:(?P<vol>\d{1,2})\s*,\s*e(?P<article>[a-z]{3}\d{4})\s*\((?P<year>20\d{2})\)"
+    r"|(?P<oldyear>20\d{2})\s*;\s*(?P<oldvol>\d{1,2})\s*:\s*e(?P<oldarticle>[a-z]{3}\d{4}))"
+    r"\s+(?P<date>\d{1,2} [A-Za-z]{3,9} (?P<printyear>20\d{2}))"
+    r"(?:\s+(?P<page>\d+) of (?P<total>\d+))?",re.I)
+
+
+def science_advances_footer(path,paper,expected,info):
+    """Verify the requested DOI by its article number on two or more real footers."""
+    import pymupdf
+    from .providers import norm_title
+    from .repository_download import _author
+    identity=re.fullmatch(r"10\.1126/sciadv\.([a-z]{3}\d{4})",expected)
+    if (not identity or info.get("doi_candidates") or info.get("publication_dois") or info.get("arxiv_stamps")
+            or info.get("page_count",0)<2 or not paper.get("authors") or not paper.get("year")):
+        return None
+    title=norm_title(paper.get("title") or "")
+    if len(title)<20 or title not in norm_title(info.get("first_page_text","")):
+        return None
+    name=norm_title(_author(paper["authors"][0]))
+    pages=[]
+    signatures=set()
+    with pymupdf.open(path) as pdf:
+        for i in range(min(3,pdf.page_count)):
+            page=pdf[i]
+            for x0,y0,x1,y1,text,*_ in page.get_text("blocks",flags=0):
+                if y0<page.rect.height*.9 or y1>page.rect.height or len(text)>210:
+                    continue
+                m=_SCI_ADV_FOOTER.fullmatch(" ".join(text.split()))
+                if not m:
+                    continue
+                family=norm_title(m["author"])
+                code=(m["article"] or m["oldarticle"]).lower()
+                year=m["year"] or m["oldyear"]
+                if (code!=identity[1] or year!=str(paper["year"]) or m["printyear"]!=year
+                        or len(family)<2 or not (" "+name).endswith(" "+family)
+                        or (m["page"] and (int(m["page"])!=i+1 or int(m["total"])!=pdf.page_count))):
+                    return None
+                signatures.add((family,code,m["vol"] or m["oldvol"],year,m["date"]))
+                pages.append(i+1)
+    if len(signatures)!=1 or not {1,2}.issubset(pages):
+        return None
+    return {"kind":"science_advances_repeated_footer","doi":expected,"article_number":"e"+identity[1],
+            "pages":sorted(set(pages)),"year":paper["year"],"version_note":"已核对 Science Advances 连续页脚的文章编号、第一作者、年份和首页题名。"}
+
+
+def article_title_page(path,paper,expected,info):
+    """A cover plus a second, repeated article title page, never a citation."""
+    import pymupdf
+    from .providers import normalize_doi,norm_title
+    from .repository_download import _author_match
+    if (info.get("publication_dois") or info.get("doi_candidates") or info.get("arxiv_stamps")
+            or info.get("page_count",0)<3 or len(paper.get("authors") or [])<2 or not paper.get("year")):
+        return None
+    title=norm_title(paper.get("title") or "")
+    if len(title)<35 or title not in norm_title(info.get("first_page_text","")[:750]):
+        return None
+    with pymupdf.open(path) as pdf:
+        cover=pdf[0].get_text(sort=True).strip()[:1100]
+        body=normalize_publication_text(pdf[1].get_text(sort=True).strip()[:1500])
+    header=re.split(r"(?i)\b(?:abstract|references|bibliography|cited by|related articles)\b",body)[0]
+    if (title not in norm_title(header) or title not in norm_title(cover) or
+            not all(str(paper["year"]) in text and all(_author_match(a,text) for a in paper["authors"][:2])
+                    for text in (cover,header))):
+        return None
+    fields=re.findall(r"(?i)\bdoi\s*[:：]\s*(?:https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/[^\s<>]+)",header)
+    if len(fields)!=1 or normalize_doi(printed_doi(fields[0]))!=expected:
+        return None
+    if not re.search(r"(?is)\breceived\b.{0,90}\baccepted\b.{0,90}\bdoi\s*[:：]"," ".join(header.split())):
+        return None
+    return {"kind":"article_title_page","doi":expected,"pages":[1,2],
+            "version_note":"封面与正文首页的题名、作者和年份相符，并已核对正文首页收稿与录用信息旁的 DOI。"}

@@ -1,0 +1,17 @@
+{
+  "name": "local-literature",
+  "version": "1.1.2",
+  "description": "检索本地文献库的知识卡，核对原文证据并引用，按需读取论文全文。",
+  "author": {"name": "Local Literature Library"},
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "本地文献库",
+    "shortDescription": "查找知识卡、引用原文证据、按需阅读全文",
+    "longDescription": "连接当前电脑的文献书房，支持关键词检索、知识卡、原文页码、分层解读和 BibTeX。可复用已配置的本地语义索引。深度追查连接本机阅读器后台。",
+    "developerName": "Local Literature Library",
+    "category": "Productivity",
+    "defaultPrompt": "从本地文献库查找与当前研究问题相关的知识卡，核对原文后引用。"
+  }
+}

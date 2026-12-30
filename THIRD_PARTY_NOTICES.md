@@ -1,5 +1,7 @@
 # Third-party components
 
+- The included local-literature extension uses the MCP Python SDK and mcp-types 2.3.0 (MIT). Both are installed from requirements.lock.txt with their upstream licenses. The Codex client and user credentials are not distributed.
+
 - Cytoscape.js 3.33.1, MIT license. Locally vendored from https://unpkg.com/cytoscape@3.33.1/dist/cytoscape.min.js ; project https://github.com/cytoscape/cytoscape.js . Copyright notice retained in distributed JavaScript.
 - ScanSci PDF 1.18.0, Apache-2.0. Installed as a dependency; concrete modules audited by content hash. Source https://github.com/Rimagination/scansci-pdf .
 - Other Python dependencies remain separate installed packages with their original licenses; versions recorded in requirements.lock.txt.

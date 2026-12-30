@@ -18,8 +18,10 @@ function visibleLoginState(){
   const visible=e=>!!e&&e.getClientRects().length>0;
   const inputs=[...document.querySelectorAll('input')].filter(visible);
   const title=String(document.title||'').slice(0,200);
+  const heading=document.querySelector?.('h1')?.innerText||'';
+  const challenge=/are you a robot|(?:confirm|verify) (?:that )?you are (?:a )?human|complet(?:e|ing) the captcha challenge|请完成(?:人机|安全)验证/i;
   return {title,ready:document.readyState,password_form_visible:inputs.some(e=>e.type==='password'),
     institution_selector_visible:inputs.some(e=>/institution|organisation|organization|school|university|机构|学校/i.test([e.placeholder,e.getAttribute('aria-label'),e.name,e.id].join(' '))),
-    verification_visible:/verify you are human|are you a robot|just a moment|captcha|安全验证/i.test(title)};
+    verification_visible:/just a moment|captcha|安全验证/i.test(title)||challenge.test(heading)||challenge.test(title)};
 }
 module.exports={VERSION,institutionConfig,loginEntry,visibleLoginState};

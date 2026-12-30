@@ -9,7 +9,7 @@ import {ProcessingWorkspace} from './processing.js?v=0.4.0';
 import {DualReviewWorkspace} from './dual_reviews.js?v=1227';
 import {SettingsWorkspace} from './settings.js?v=0.4.0';
 import {NoveltyWorkspace} from './novelty.js?v=20261218';
-import {ExpansionWorkspace} from './expansion.js?v=0.5.0';
+import {ExpansionWorkspace} from './expansion.js?v=0.5.5';
 import {LibraryWorkspace} from './library_workspace.js?v=0.4.0';
 import {citationDialog} from './citation_map.js?v=1227';
 

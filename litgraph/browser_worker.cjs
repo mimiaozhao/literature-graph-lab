@@ -65,19 +65,18 @@ const isLinkingHub = value => {
   } catch { return false; }
 };
 const CHALLENGE = /verify you are human|checking your browser|just a moment|are you a robot\??|robot check|captcha|unusual traffic|verify your identity|access denied|request unsuccessful|please enable javascript and cookies/i;
-const CHALLENGE_PROMPT = /verify you are human|checking your browser|are you a robot\??|robot check|unusual traffic|verify your identity|please enable javascript and cookies/i;
+const CHALLENGE_PROMPT = /(?:verify|confirm) (?:that )?you are (?:a )?human|complet(?:e|ing) the captcha challenge|checking your browser|are you a robot\??|robot check|unusual traffic|verify your identity|please enable javascript and cookies|请(?:确认|验证)(?:您|你)是(?:真人|人类)|请完成(?:人机|安全)验证|[你您]是机器人吗/i;
 function challengeEvidence(info = {}) {
   const headings = [info.title, info.h1].filter(Boolean).join('\n');
   const text = String(info.text || '');
-  const headerMatch = CHALLENGE.exec(headings);
+  const headerMatch = CHALLENGE.exec(headings) || CHALLENGE_PROMPT.exec(headings);
   const promptMatch = CHALLENGE_PROMPT.exec(text);
   // A generic mention of CAPTCHA/access denial in article body or footer is
   // not a challenge screen. Actual prompt wording and headings still stop it.
   const briefPageMatch = text.length < 1200 && !(info.links || []).length ? CHALLENGE.exec(text) : null;
   const match = headerMatch || promptMatch || briefPageMatch;
-  const source = headerMatch ? headings : text;
-  return match ? { blocked: true, matched: match[0], location: headerMatch ? 'title_or_h1' : 'visible_prompt',
-    snippet: source.slice(Math.max(0, match.index - 55), match.index + match[0].length + 75).replace(/\s+/g, ' ').slice(0, 200) } : { blocked: false };
+  // A verification screen may also contain IP addresses, timestamps and challenge IDs.
+  return match ? {blocked:true, matched:match[0], location:headerMatch?'title_or_h1':'visible_prompt'} : {blocked:false};
 }
 
 // Only collect visible access UI. Article prose and reference titles must never
@@ -148,7 +147,7 @@ function pdfDocumentInfo(expectedUrl) {
   const navigation = typeof performance !== 'undefined' && performance.getEntriesByType?.('navigation')?.[0];
   const headings = `${document.title || ''}\n${document.querySelector('h1')?.innerText || ''}`;
   const text = (document.body?.innerText || '').slice(0, 1200);
-  const verification = /verify you are human|checking your browser|are you a robot\??|robot check|unusual traffic|verify your identity|please enable javascript and cookies/i;
+  const verification = /(?:verify|confirm) (?:that )?you are (?:a )?human|complet(?:e|ing) the captcha challenge|checking your browser|are you a robot\??|robot check|unusual traffic|verify your identity|please enable javascript and cookies|请(?:确认|验证)(?:您|你)是(?:真人|人类)|请完成(?:人机|安全)验证|[你您]是机器人吗/i;
   const challengeHeading = /captcha|just a moment/i;
   const login = /sign in (?:to|via|through) your institution|institutional login|log in to your institution/i;
   return {
@@ -215,6 +214,7 @@ class BrowserWorker {
     this.sessions = new Map();
     this.paperTargets = new Map();
     this.ownedTargets = new Set();
+    this.verificationTabs = new Map();
     this.institutionConfig=()=>require('./library_login.cjs').institutionConfig();
     this.pagePacer = new PagePacer(pageInterval);
     this.libraryTargets = new Map();this.lastLibraryStart=null;
@@ -339,7 +339,17 @@ class BrowserWorker {
     // Follow the already verified publisher link in a new background tab.
     // Do not click page handlers: they may activate a popup or navigate a tab
     // the user is currently reading. No foreground fallback is permitted.
-    await this.createBackgroundTarget(url,remaining);return true;
+    return (await this.createBackgroundTarget(url,remaining)).targetId;
+  }
+  async releaseSession(id) {
+    const sessionId=this.sessions.get(id);
+    if(!sessionId)return;
+    this.sessions.delete(id);
+    // Leave the user's tab and its navigation alone. No automated interaction
+    // remains attached to a human verification page.
+    if(this.state==='connected')try{
+      await this.send('Target.detachFromTarget',{sessionId},undefined,800);
+    }catch{}
   }
   async pageInfo(target, remaining, includeDiagnostics = false) {
     const session = await this.session(target.targetId, remaining);
@@ -377,7 +387,7 @@ class BrowserWorker {
             ready_pdf_links: links.length, challenge,
             access: info.download_diagnostics?.access || { controls: [], panels: [] },
             unmatched_pdf_controls: info.download_diagnostics?.unmatched_pdf_controls || [],
-            keyword_match: generic ? { keyword: generic[0], snippet: `${info.title || ''}\n${info.h1 || ''}\n${info.text || ''}`.slice(Math.max(0, generic.index - 40), generic.index + generic[0].length + 60).replace(/\s+/g, ' ').slice(0, 180) } : null,
+            keyword_match: generic ? { keyword: generic[0] } : null,
             selected_by_previous_download: target.targetId === tracked?.targetId });
         } catch (error) { tabs.push({ tab_id: target.targetId, url: safeUrl(target.url), error: error.message }); }
       }
@@ -391,9 +401,11 @@ class BrowserWorker {
     return require(policy).downloadWithRetry(this,request,r=>this.downloadOnce(r));
   }
   async downloadOnce(request) {
+    const institution=require('./institution_browser.cjs');
     if (wileyProvider().supportsWiley(request.paper)) {
       return wileyProvider().downloadWiley(this,request,{safeUrl,challengeEvidence,noPermissionEvidence});
     }
+    if(institution.identify(request.paper))return institution.download(this,request,{safeUrl,challengeEvidence});
     const started = performance.now();
     const phases = {};
     const diagnostics = {};
@@ -423,15 +435,53 @@ class BrowserWorker {
     if (this.state !== 'connected') return result('waiting_user', 'browser_connection_required');
     const paperKey = doi || pii || title;
     articleId = this.paperTargets.get(paperKey) || '';
+    const saved = this.verificationTabs.get(paperKey);
+    const pauseForVerification = async (id, stage, tabMissing=false) => {
+      this.verificationTabs.set(paperKey,{id,stage,pii});
+      diagnostics.verification = {stage,repeated:!!saved,tab_missing:tabMissing};
+      await this.releaseSession(id);
+      if(articleId && articleId!==id)await this.releaseSession(articleId);
+      return result('waiting_user','publisher_verification_required',{kind:'verification',retryable:false});
+    };
+    if(saved?.pii&&!pii)pii=saved.pii;
     const isMatchingPdf = t => t.type === 'page' && isPdfHost(t.url) && (pii ? String(t.url).toUpperCase().includes(pii) : (title && normalTitle(t.title) === title));
     const isMatchingArticle = t => t.type === 'page' && isArticleHost(t.url) && (pii ? piiFrom(t.url) === pii : (title && normalTitle(t.title) === title));
     let clicked = false;
     let beforeClickTargets = new Map();
     let relayClicked = false;
+    let pdfTab = saved?.stage==='pdf' ? saved.id : '';
+    let checkSaved = !!saved;
     let pdfTarget;
     try {
       while (performance.now() - started < timeout) {
         const targets = (await this.send('Target.getTargets', {}, undefined, remaining())).targetInfos || [];
+        if(checkSaved){
+          const same=targets.find(t=>t.type==='page'&&t.targetId===saved.id);
+          if(!same || !(isArticleHost(same.url)||isLinkingHub(same.url)||isPdfHost(same.url))
+              || (pii&&piiFrom(same.url)&&piiFrom(same.url)!==pii)){
+            return pauseForVerification(saved.id,saved.stage,true);
+          }
+          if(saved.stage==='pdf')clicked=true;
+          else articleId=same.targetId;
+          checkSaved=false;
+        }
+        // A /pdfft navigation can stop on a ScienceDirect verification page
+        // before it reaches the PDF host. Only inspect the tab we opened.
+        if(pdfTab && this.ownedTargets.has(pdfTab)){
+          const child=targets.find(t=>t.type==='page'&&t.targetId===pdfTab);
+          if(child&&isMatchingPdf(child)){
+            pdfTarget=child;
+            diagnostics.selection=saved?'resumed_pdf_target':'new_pdf_target';
+            break;
+          }
+          if(child&&(isArticleHost(child.url)||isLinkingHub(child.url))){
+            const {info}=await this.pageInfo(child,remaining);
+            if(challengeEvidence(info).blocked)return pauseForVerification(pdfTab,'pdf');
+            if(institutionLoginRequired(info))return result('waiting_user','institution_login_required',{kind:'login',tab_id:pdfTab});
+          }
+          if(saved?.stage==='pdf' && !child)return pauseForVerification(pdfTab,'pdf',true);
+          await sleep(Math.min(350,remaining()));continue;
+        }
         // A previous signed PDF tab can have expired while its TargetInfo URL
         // still looks valid. Accept only a target created/navigated by this click.
         pdfTarget = clicked ? targets.find(t => this.ownedTargets.has(t.targetId) && isMatchingPdf(t) && (!beforeClickTargets.has(t.targetId) || beforeClickTargets.get(t.targetId) !== t.url)) : undefined;
@@ -450,7 +500,7 @@ class BrowserWorker {
         // Inspect only duplicates for the exact PII. A verified-ready article
         // can coexist with an old challenge tab retained from an earlier try.
         const duplicates = pii ? targets.filter(t => t.type === 'page' && isArticleHost(t.url) && piiFrom(t.url) === pii) : [];
-        if (duplicates.length > 1 || (duplicates.length && article && !isArticleHost(article.url))) {
+        if (!saved && (duplicates.length > 1 || (duplicates.length && article && !isArticleHost(article.url)))) {
           for (const candidate of duplicates.slice(0, 12)) {
             try {
               const page = await this.pageInfo(candidate, remaining);
@@ -484,7 +534,7 @@ class BrowserWorker {
               relayInfo = await this.evaluate(`/*litgraph:relay-info*/(()=>({title:document.title,h1:document.querySelector('h1')?.innerText||'',text:(document.body?.innerText||'').slice(0,7000),links:[...document.querySelectorAll('a[href]')].filter(e=>e.getClientRects().length>0&&e.getAttribute('aria-disabled')!=='true').map(e=>({href:e.href}))}))()`, relaySession, remaining);
             } catch (error) { if (error.message !== 'browser_evaluation_failed') throw error; await sleep(Math.min(250, remaining())); continue; }
             const relayText = `${relayInfo?.title || ''}\n${relayInfo?.text || ''}`;
-            if (challengeEvidence(relayInfo).blocked) return result('waiting_user', 'publisher_verification_required', { kind: 'verification' });
+            if (challengeEvidence(relayInfo).blocked) return pauseForVerification(articleId,'relay');
             if (/sign in to your institution|institutional login|log in to your institution/i.test(relayText)) return result('waiting_user', 'institution_login_required', { kind: 'login' });
             // Use only the relay's real visible link for its exact PII. Waiting
             // for navigation also supports relays that redirect automatically.
@@ -492,6 +542,9 @@ class BrowserWorker {
             if (articleLink && !relayClicked) {
               await pacePage();
               relayClicked = await this.followBackgroundLink(articleLink.href,articleId,'relay',remaining);
+              if(typeof relayClicked==='string'){
+                articleId=relayClicked; this.paperTargets.set(paperKey,articleId);
+              }
             }
             await sleep(Math.min(250, remaining())); continue;
           }
@@ -504,7 +557,7 @@ class BrowserWorker {
           session = page.session; info = page.info;
         } catch (error) { if (error.message !== 'browser_evaluation_failed') throw error; await sleep(Math.min(250, remaining())); continue; }
         const pageText = `${info?.title || ''}\n${info?.text || ''}`;
-        if (challengeEvidence(info).blocked) return result('waiting_user', 'publisher_verification_required', { kind: 'verification' });
+        if (challengeEvidence(info).blocked) return pauseForVerification(articleId,'article');
         if (institutionLoginRequired(info)) return result('waiting_user', 'institution_login_required', { kind: 'login' });
         const titleMatches = !title || [info.title, info.h1].some(value => normalTitle(value) === title);
         const noPermission = titleMatches ? noPermissionEvidence(info) : null;
@@ -519,7 +572,11 @@ class BrowserWorker {
             beforeClickTargets = new Map(beforePdfClick.map(t => [t.targetId, t.url]));
             diagnostics.preexisting_pdf_tabs_ignored = beforePdfClick.filter(isMatchingPdf).length;
             const didClick = await this.followBackgroundLink(pdfLink.href,articleId,'pdf',remaining);
-            if (didClick) { clicked = true; phases.pdf_clicked_ms = Math.round(performance.now() - started); }
+            if (didClick) {
+              this.verificationTabs.delete(paperKey);
+              if(typeof didClick==='string')pdfTab=didClick;
+              clicked = true; phases.pdf_clicked_ms = Math.round(performance.now() - started);
+            }
           } else if (/purchase pdf|get access|buy (?:this )?article/i.test(pageText) && !/full text access|view pdf|download pdf/i.test(pageText)) return result('waiting_user', 'full_text_access_required', { kind: 'access' });
         }
         await sleep(Math.min(400, remaining()));
@@ -535,13 +592,14 @@ class BrowserWorker {
         try {
           const info = await this.evaluate(`/*litgraph:pdf-document-info*/(${pdfDocumentInfo})(${JSON.stringify(pdfTarget.url)})`, pdfSession, remaining);
           diagnostics.document = info;
-          if (info?.gate === 'verification') return result('waiting_user', 'publisher_verification_required', { kind: 'verification' });
+          if (info?.gate === 'verification') return pauseForVerification(pdfTarget.targetId,'pdf');
           if (info?.gate === 'login') return result('waiting_user', 'institution_login_required', { kind: 'login' });
           if (info?.matches_target && info.allowed_host && ['interactive', 'complete'].includes(info.ready_state)) { committed = true; break; }
         } catch (error) { if (error.message !== 'browser_evaluation_failed') throw error; }
         await sleep(Math.min(150, remaining()));
       }
       if (!committed) return result('unavailable', 'pdf_document_not_ready', { retryable: true });
+      this.verificationTabs.delete(paperKey);
       phases.pdf_document_ready_ms = Math.round(performance.now() - started);
       const bufferKey = `__litgraphPdf_${process.pid}_${Date.now()}`;
       let meta;
@@ -617,6 +675,7 @@ class BrowserWorker {
     const session=await this.session(target.targetId,remaining);
     const {visibleLoginState}=require('./library_login.cjs');
     const info=await this.evaluate(`/*litgraph:institution-login-state*/(${visibleLoginState})()`,session,remaining);
+    if(info?.verification_visible)await this.releaseSession(target.targetId);
     return {status:'observed',platform_id:request.platform_id,target_id:target.targetId,url:safeUrl(target.url),...info};
   }
 }

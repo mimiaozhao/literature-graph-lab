@@ -16,3 +16,5 @@ models/
 novelty_runs/
 dist/
 *.log
+codex-literature-plugin/plugins/local-literature/.mcp.json
+codex-literature-plugin/reports/

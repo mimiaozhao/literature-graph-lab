@@ -5,13 +5,15 @@ TERMINAL={"completed","failed","cancelled","partial","paused","waiting_user"}
 SUCCESS={"downloaded","open_access_downloaded","cached","already_downloaded","imported","success"}
 DEFAULT_EXPANSION={"backward_depth":3,"forward_depth":1,"max_nodes":300,"max_requests":200,"max_seconds":300,"download_limit":10}
 class JobMixin:
-    def _recover(self):
+    def _recover(self,*,only=None):
         import psutil
         with self.store.tx() as db:
             pending=db.execute("""SELECT data FROM records WHERE kind='jobs'
                 AND json_extract(data,'$.status') IN ('running','pausing','queued')""").fetchall()
         for raw, in pending:
             j=json.loads(raw)
+            if only is not None and j["id"]!=only:
+                continue
             try:live=psutil.Process(j.get("owner_pid",0)).create_time()==j.get("owner_started")
             except (psutil.NoSuchProcess,psutil.AccessDenied):live=False
             if not live:
@@ -82,7 +84,9 @@ class JobMixin:
         opt["anchor"]=anchor
         queue=[{"paper_id":anchor,"direction":d,"depth":0,"cursor":None} for d,n in (("references",opt["backward_depth"]),("citations",opt["forward_depth"])) if n>0]
         return self._new_job("expand",gid,opt,{"queue":queue,"visited":[],"new_ids":[],"warnings":[]})
-    def download(self,paper_ids,graph_id=None,wait=False,timeout=600,*,enqueue_reading=True,request_id=None):
+    def download(self,paper_ids,graph_id=None,wait=False,timeout=600,*,enqueue_reading=True,request_id=None,public_retry=None,repair=None):
+        if getattr(self,"reading",True) is None and (enqueue_reading or graph_id or repair is None):
+            raise ValueError("下载专用进程只可执行已确认的正文复查。")
         if isinstance(paper_ids,str):paper_ids=[paper_ids]
         ids=list(dict.fromkeys(self.store.paper(p)["id"] for p in paper_ids))
         if not 1<=len(ids)<=10:raise ValueError("每批下载1–10篇")
@@ -91,6 +95,16 @@ class JobMixin:
             if not set(ids).issubset(set(self.store.node_ids(graph_id))):raise ValueError("下载文献必须属于指定文献图")
         if type(enqueue_reading) is not bool:raise ValueError("enqueue_reading 必须是布尔值")
         params={"paper_ids":ids,"enqueue_reading":enqueue_reading}
+        if repair is not None:
+            if (enqueue_reading or not request_id or not request_id.startswith("expansion-repair:")
+                    or public_retry is not None or set(repair)!=set(ids)):
+                raise ValueError("INVALID_FAILED_RECHECK")
+            params["repair"]=repair
+        if public_retry is not None:
+            if (enqueue_reading or not request_id or not request_id.startswith('expansion-public:')
+                    or set(public_retry)!=set(ids)):
+                raise ValueError("INVALID_PUBLIC_RETRY")
+            params['public_retry']=public_retry
         if request_id is not None:
             import hashlib,json,psutil
             from .store import dumps
@@ -270,6 +284,16 @@ class JobMixin:
 
     def _run_download(self,jid):
         j=self.job(jid);ids=j["params"]["paper_ids"];state=j["state"]
+        if j["params"].get("repair"):
+            from .history_download import supported, run
+            if supported(self,j):
+                return run(self,j)
+            if any(v.get("historical") for v in j["params"]["repair"].values()):
+                # An explicit browser connection can take over after a pause.
+                # Do not assume that a parallel batch returned in input order.
+                finished={r["paper_id"] for r in state["results"]}
+                ids=[p for p in ids if p in finished]+[p for p in ids if p not in finished]
+                state["index"]=len(finished)
         while state["index"]<len(ids):
             if not self._checkpoint(jid,state,progress=int(state["index"]/len(ids)*100),message=f"正在下载 {state['index']+1}/{len(ids)}"):return
             started=time.perf_counter()
@@ -278,15 +302,47 @@ class JobMixin:
             phase=state.setdefault("download_phases",{}).get(pid) or (previous or {}).get("resume_stage")
             paper = None if cached else self.store.paper(pid)
             recovered = None
+            repair=(j["params"].get("repair") or {}).get(pid)
+            reuse=[]
             if not cached and not phase and callable(getattr(type(self.downloader), "recover_staged", None)):
-                recovered = self.downloader.recover_staged(paper, self.root / "downloads",
-                                                           self._paper_records("files", pid))
+                archive={"reusable":reuse} if (repair or {}).get("historical") else {}
+                prior=self._paper_records("files",pid)
+                if (repair or {}).get("historical"):
+                    from .osti_metadata import publication_for
+                    claim=publication_for(self,paper,prior,repair)
+                    if claim:
+                        archive["publication"]=claim
+                recovered = self.downloader.recover_staged(paper,self.root/"downloads",prior,**archive)
             if not cached and not phase and not recovered:
                 recovered = self._chapter_from_library(paper)
             if cached:
                 result={**cached,"status":"cached","attempts":[],"elapsed_ms":round((time.perf_counter()-started)*1000)}
             elif recovered:
                 result = recovered
+            elif (repair or {}).get("local_only"):
+                result={**self.downloader._base(paper),"error":"local_verification_incomplete","provider":"local_recheck"}
+            elif j["params"].get("repair") is not None:
+                plan={key:value for key,value in repair.items() if key!="publication"}
+                if reuse:
+                    plan["reused_urls"]=reuse
+                if plan.get("historical"):
+                    from .arxiv_editions import prior_version
+                    version=prior_version(paper,self.root/"downloads",self._paper_records("files",pid))
+                    if version:
+                        plan["replaced_version"]=version
+                result=self.downloader.download(paper,self.root/"downloads",repair=plan,
+                    stop_requested=lambda:self.job(jid)["status"] in {"cancelled","pausing","paused"})
+                if result.get("status")=="interrupted":
+                    self._checkpoint(jid,state)
+                    return
+            elif j["params"].get("public_retry"):
+                links=j["params"]["public_retry"].get(pid,[])
+                result=self.downloader.download(paper,self.root/"downloads",public_retry=links,
+                    stop_requested=lambda:self.job(jid)["status"] in {"cancelled","pausing","paused"})
+                if result.get('status')=='interrupted':
+                    self._checkpoint(jid,state)
+                    return
+                result["public_retry"]=True
             elif (getattr(self.downloader,'scihub_enabled',False) is True or
                   getattr(self.downloader,'interruptible',False) is True):
                 result=self.downloader.download(paper,self.root/"downloads",
@@ -299,6 +355,8 @@ class JobMixin:
                 result=self.downloader.download_browser(paper,self.root/"downloads")
             else:
                 result=self.downloader.download(paper,self.root/"downloads")
+            if j["params"].get("repair") is not None:
+                result["verified_recheck"]=True
             result.setdefault("elapsed_ms",round((time.perf_counter()-started)*1000))
             if result.get("error")=="library_no_permission" and result.get("status") not in SUCCESS:
                 result.update(status="unavailable",retryable=False,skipped=True)
@@ -312,7 +370,13 @@ class JobMixin:
             result["paper_id"]=pid
             if not cached and result.get("status") in SUCCESS and result.get("status") not in {"cached","already_downloaded"}:
                 result["download_job_id"]=jid
-            record=cached or self._save_download(result)
+            staged=None
+            if not cached and (repair or {}).get("historical") and result.get("path") and result.get("status")=="identity_unverified":
+                from .history_download import save_verified_receipt
+                result,staged=save_verified_receipt(self,j,paper,result)
+                if result.get("status")=="success":
+                    result["download_job_id"]=jid
+            record=cached or staged or self._save_download(result)
             result["acquired_by_job"]=record.get("download_job_id")==jid
             if (result.get("status") in SUCCESS and j["params"].get("enqueue_reading",True)
                     and self.job(jid)["status"]!="cancelled"):

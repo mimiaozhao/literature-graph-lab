@@ -99,8 +99,10 @@ def grouped(flow,s):
         if identity in seen:continue
         seen.add(identity);key=c.get('platform_id','unknown');definition=PLATFORMS.get(key,UNKNOWN);key=definition['id']
         row=groups.setdefault(key,{k:definition[k] for k in ('id','name','url')}|{'total':0,'this_round':0,'new_this_round':0,'accepted':0,'unscreened':0,'existing':0,'paper_ids':[],'doi_inferred':0})
-        row['browser_download_supported']=key in {'elsevier','wiley'}
+        row['browser_download_supported']=key in {'elsevier','wiley','ieee','springer'}
         row.update(login_entry(definition,flow.lab.config.get('institution',{})))
+        if key=='elsevier' and getattr(flow.lab.downloader,'manual_sciencedirect',False) is True:
+            row.update(login_kind='manual',login_url=None,browser_download_supported=False)
         row['total']+=1;row['paper_ids'].append(pid)
         row['this_round']+=int(s['round'] in c.get('discovery_rounds',[1]));row['new_this_round']+=int(c.get('first_seen_round',1)==s['round'])
         row['accepted']+=int(c.get('classification') in ({'direct','background'} if s['strategy']['include_background'] else {'direct'}))
@@ -130,7 +132,10 @@ def open_next(flow,s):
     method=getattr(flow.lab.downloader,'open_library',None)
     result=method(row['platform_id'],row.get('request_id') or 'library-access:'+digest([s['id'],s['round'],row['platform_id']])) if method else {'status':'disabled'}
     if result.get('status')=='busy':flow.commit(s,platform_retry_at=time.time()+2);return
-    if result.get('status') in {'opened','reused'}:
+    if result.get('status')=='not_required' and result.get('entry_kind')=='manual':
+        row.update(status='skipped',entry_kind='manual')
+        flow.commit(s,platform_openings=rows,platform_retry_at=0)
+    elif result.get('status') in {'opened','reused'}:
         row.pop('error',None)
         row.update(status=result['status'],opened_at=now(),target_id=result.get('target_id'),entry_kind=result.get('entry_kind','institution'),entry_version=result.get('entry_version',LOGIN_VERSION))
         flow.commit(s,platform_openings=rows,platform_retry_at=0)

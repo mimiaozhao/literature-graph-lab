@@ -10,7 +10,23 @@ FILES = ['AGENTS.md', 'THIRD_PARTY_NOTICES.md', '.gitignore', 'pyproject.toml',
          'requirements-reader.lock.txt', 'config.example.json', 'scripts/build_release.py',
          'tests/test_zotero_selection.py', 'tests/test_zotero_import.py',
          'tests/test_zotero_client.py', 'tests/test_first_use.py', 'tests/test_browser_options.py',
-         'tests/test_repository_download.py', 'tests/test_book_expansion.py']
+         'tests/test_repository_download.py', 'tests/test_book_expansion.py',
+         'tests/test_sciencedirect_handoff.py', 'tests/test_sciencedirect_verification.cjs',
+         'tests/test_open_version_recovery.py', 'tests/test_public_pdf.py', 'tests/test_expansion_results.py',
+         'tests/test_failed_recheck.py', 'tests/test_openaire.py', 'tests/test_institution_browser.cjs',
+         'tests/test_expansion_access_ui.mjs', 'tests/test_archive_check.py', 'tests/test_history_download.py',
+         'tests/test_history_recheck.py', 'tests/test_arxiv_pdf_identity.py', 'tests/test_arxiv_editions.py',
+         'tests/test_osti_metadata.py', 'tests/test_history_followup.py']
+PLUGIN = 'codex-literature-plugin/'
+FILES.extend(PLUGIN + name for name in (
+    'README.md','manager.py','install.ps1','.agents/plugins/marketplace.json',
+    'plugins/local-literature/.codex-plugin/plugin.json',
+    'plugins/local-literature/skills/search-local-literature/SKILL.md',
+    'plugins/local-literature/skills/search-local-literature/agents/openai.yaml',
+    'plugins/local-literature/server/main.py','plugins/local-literature/server/library.py',
+    'plugins/local-literature/server/trace_client.py','plugins/local-literature/server/semantic_worker.py',
+    'tests/test_library.py','tests/test_deploy_plugin.py',
+))
 PATTERNS = {
     'litgraph': ['**/*.py', '*.cjs', '*.json', 'vendor/**/*'],
     'litreading': ['**/*.py', 'requirements.txt'],

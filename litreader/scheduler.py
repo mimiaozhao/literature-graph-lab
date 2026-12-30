@@ -24,6 +24,8 @@ class ReaderScheduler:
         self.workflow_workers=WorkflowWorkers(self)
         self.work_pool=self.workflow_workers.pool
         self.paper_workers = None
+        from .paper_writing.background import PaperLearningWorker
+        self.paper_learning = PaperLearningWorker(self)
         self.owner_lock = None
         if start:
             self._acquire_worker()
@@ -140,6 +142,7 @@ class ReaderScheduler:
                 if self.paper_workers:
                     self.paper_workers.pump()
                 self.workflow_workers.pump()
+                self.paper_learning.pump()
             except Exception:
                 # Each operation records its actionable error; a single failed
                 # batch must never end the long-lived scheduler.
@@ -638,6 +641,7 @@ class ReaderScheduler:
         if self.thread:
             self.thread.join()
         try:
+            self.paper_learning.close()
             if self.paper_workers:
                 self.paper_workers.close()
             self.workflow_workers.close()

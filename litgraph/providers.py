@@ -80,7 +80,26 @@ def extract_pdf_metadata(path: str | Path) -> dict:
                 # Standard arXiv PDFs place the stamp vertically in the outer
                 # left margin. Requiring both its narrow edge location and tall
                 # bounding box excludes ordinary body/citation mentions.
-                if x0 >= page0.rect.width * .08 or x1 > page0.rect.width * .08:
+                # Older narrow proceedings pages retain a fixed 20 pt
+                # arXiv mark even when the page is only about 408 pt wide.
+                narrow_margin = (
+                    page0.rect.width < 480 and 0 <= x0 < page0.rect.width * .04
+                    and x1 <= min(39, page0.rect.width * .10)
+                    and tuple(line.get("dir",())) == (0.0,-1.0)
+                    and re.fullmatch(r"arXiv:\d{4}\.\d{4,5}v\d+\s+\[[^\]]+\]\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}",line_text.strip(),re.I)
+                )
+                # Older US-letter submissions can have a centered 20 pt
+                # stamp shifted inward. Require all the stamp typography and
+                # date fields before admitting this additional margin.
+                shifted_stamp = (
+                    500 <= page0.rect.width <= 650 and 0 <= x0 <= page0.rect.width*.065
+                    and x1 <= min(65,page0.rect.width*.105)
+                    and abs((y0+y1)/2-page0.rect.height/2) <= page0.rect.height*.045
+                    and tuple(line.get("dir",())) == (0.0,-1.0)
+                    and all(19.5 <= s.get("size",0) <= 20.5 for s in line.get("spans",[]))
+                    and re.fullmatch(r"arXiv:\d{4}\.\d{4,5}v[1-9]\d*\s+\[[^\]]+\]\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}",line_text.strip(),re.I)
+                )
+                if not narrow_margin and not shifted_stamp and (x0 >= page0.rect.width * .08 or x1 > page0.rect.width * .08):
                     continue
                 if y1 - y0 < page0.rect.height * .35:
                     continue
@@ -198,6 +217,11 @@ def _paper(data: dict, provider: str) -> dict:
     pid = "doi:" + doi if doi else ("s2:" + ids["semantic_scholar"] if ids.get("semantic_scholar") else "openalex:" + ids.get("openalex", ""))
     result={"id": pid, "doi": doi, "title": title, "authors": authors, "year": year, "abstract": abstract, "type": typ, "ids": ids, "metrics": {provider: metrics}, "urls": {"landing": landing or ("https://doi.org/" + doi if doi else ""), "pdf": pdf}, "sources": [{"provider": provider, "fetched_at": now}]}
     kind = work_kind(result)
+    if provider == "openalex" and kind not in {"book","chapter"}:
+        from .open_version import catalog_record
+        record = catalog_record(result,data)
+        if record:
+            result["open_version_catalog"] = record
     if kind in {"book", "chapter", "thesis"}:
         resource = data.get("resource") or {}
         primary = resource.get("primary") if isinstance(resource, dict) else None
@@ -253,7 +277,7 @@ def _search_hits(provider, raws):
 def merge_papers(a: dict, b: dict) -> dict:
     result = dict(a)
     for key in ("doi", "title", "authors", "year", "abstract", "type", "venue", "issn",
-                "publisher", "edition", "book_title", "editors", "pages"):
+                "publisher", "edition", "book_title", "editors", "pages", "open_version_catalog"):
         if not result.get(key) and b.get(key):
             result[key] = b[key]
     if a.get("isbns") or b.get("isbns"):
@@ -339,6 +363,13 @@ class ProviderClient:
             params["mailto"] = email
         # Secret values are included only in a hash, never in cached/logged URLs.
         return hashlib.sha256(json.dumps([provider, endpoint, params, headers], sort_keys=True).encode()).hexdigest()
+
+    def openalex_cache_key(self, endpoint, params):
+        params=dict(params)
+        key = self._setting("openalex","api_key") or os.getenv("OPENALEX_API_KEY")
+        if key:
+            params["api_key"] = key
+        return self._request_key("openalex",endpoint,params,{})
 
     def _request(self, provider: str, endpoint: str, params: dict | None = None) -> dict:
         params = dict(params or {})

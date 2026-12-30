@@ -90,6 +90,23 @@ export const publicationErrors = {
 export function proofSummary(row) {
   if (!row.pdf_url) return '';
   const proof = row.identity_evidence;
+  if(proof?.kind==='arxiv_deposit_receipt')return 'arXiv 存档预印本 · '+proof.arxiv_id+' · 已核对下载记录和文件，未标注修订版次。';
+  const arxiv=(row.source_url||'').match(/^https:\/\/arxiv\.org\/pdf\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?$/i);
+  if(arxiv&&proof?.kind!=='indexed_arxiv_preprint'){
+    const version=proof?.kind==='arxiv_id_equivalence'&&proof.version?'v'+proof.version:'';
+    return ['arXiv 存档 '+arxiv[1]+version,row.page_count&&row.page_count+' 页'].filter(Boolean).join(' · ');
+  }
+  if(proof?.kind==='indexed_arxiv_preprint'){
+    return ['作者预印本 · arXiv '+proof.arxiv_id+'v'+proof.arxiv_version,
+      '已核对题名、作者和出版记录，页码对应此版本',row.page_count&&row.page_count+' 页'].filter(Boolean).join(' · ');
+  }
+  if(proof?.kind==='hal_version_cover'){
+    return ['HAL 存档版 · '+proof.deposit_id,'已核对封面 DOI 与存档编号',row.page_count&&row.page_count+' 页'].filter(Boolean).join(' · ');
+  }
+  if(proof?.kind==='neurips_proceedings'){
+    return [proof.version_note,'已核对官方论文集编号、题名、作者和年份',row.page_count&&row.page_count+' 页'].filter(Boolean).join(' · ');
+  }
+  if(['ssrn_footer','aaai_proceedings','indexed_journal_receipt','osti_report','science_advances_repeated_footer','thesis_deposit_receipt','article_title_page'].includes(proof?.kind))return proof.version_note;
   const kind = {book_doi:'已核对整书 DOI', book_isbn:'已核对整书 ISBN',
     chapter_doi:'已核对章节 DOI', chapter_imprint:'已核对章节与所属书籍',
     repository_cover:'已核对来源与封面题名、作者、年份'}[proof?.kind];

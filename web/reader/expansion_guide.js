@@ -30,7 +30,7 @@ export class ExpansionGuide {
           <button type="button" class="text-button" data-action="example">填入示例</button>
         </li>
         <li><h3>确认策略，选择文献</h3>
-          <p class="help">确认后开始检索。使用学校订阅时，在设置中填写学校信息，再连接浏览器完成登录。勾选平台和论文后，下载的全文可在“文献处理”中解读。</p>
+          <p class="help">勾选平台和论文后即可获取全文。ScienceDirect 默认先找公开全文，需要订阅时可用日常浏览器打开，下载后点“导入本篇 PDF”。其他平台可在专用窗口完成学校登录。</p>
           <button type="button" class="text-button" data-action="institution">学校与机构登录 ↗</button>
           <button type="button" class="text-button" data-action="browser">查看浏览器连接</button>
         </li>

@@ -51,6 +51,9 @@ export class BrowserStartPrompt {
     this.help.textContent=this.requireConnection?'打开机构登录页需要已连接的浏览器。':
       fallback?'先复核本机已有文件，学校通道未取得有效 PDF 时尝试 Sci-Hub。优先发送 DOI，缺少时用题名在 Crossref 匹配。按设置检查开放全文。':
       optional?'可以先检索并尝试公开全文。需要学校订阅时，请连接浏览器。':'开始前请确认浏览器已连接。';
+    if(!this.requireConnection&&this.state?.options?.sciencedirect_manual){
+      this.help.textContent='ScienceDirect 会先查找公开副本，订阅全文可在日常浏览器中打开，无需连接专用窗口。其他平台可按需连接。';
+    }
     this.message.textContent=this.error||(this.state?message:'正在检查浏览器…');
     this.picker.render(this.state,!!this.busy);
     this.startButton.textContent=(fallback||optional)&&status!=='connected'?'暂不连接，继续使用可用来源':this.startLabel;

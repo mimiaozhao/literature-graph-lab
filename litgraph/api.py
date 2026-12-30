@@ -49,6 +49,13 @@ class ReviewRequest(BaseModel):
 class ImportRequest(BaseModel):
     path:str
     paper_id:str
+class ScienceDirectMode(BaseModel):
+    model_config = {"extra":"forbid"}
+    mode:Literal["auto","manual","connected"]
+class RegularBrowserRequest(BaseModel):
+    model_config = {"extra":"forbid"}
+    paper_id:str=Field(min_length=1,max_length=4000)
+    browser:Literal["default","edge","chrome"]="default"
 class RagImportRequest(ImportRequest):
     graph_id:str|None=None
 class PdfImportRequest(ImportRequest):
@@ -177,6 +184,14 @@ def create_app(root=None,lab=None):
             paper = {**paper, "pii": pii.upper()}
         fn = getattr(lab.downloader, "inspect_browser_paper", None)
         return fn(paper) if fn else {"status": "disabled", "tabs": []}
+    @app.post("/api/v1/browser/sciencedirect-mode")
+    def sciencedirect_mode(body:ScienceDirectMode):
+        from .sciencedirect import save_mode
+        return save_mode(lab,body.mode)
+    @app.post("/api/v1/browser/open-regular")
+    def open_regular(body:RegularBrowserRequest):
+        from .sciencedirect import open_regular
+        return open_regular(lab.store.paper(body.paper_id),body.browser)
     @app.post("/api/v1/browser/connect")
     def browser_connect(body: BrowserConnectRequest | None = None):
         fn = getattr(lab.downloader, "connect_browser", None)

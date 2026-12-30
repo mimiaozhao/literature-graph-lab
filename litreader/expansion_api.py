@@ -1,6 +1,6 @@
 """Local reader endpoints for version-confirmed library expansion."""
 from typing import Literal
-from fastapi import Query
+from fastapi import Query, File, Form, UploadFile
 from pydantic import Field
 from .expansion_models import DocumentScope, StrictModel, Strategy
 
@@ -27,6 +27,26 @@ class Revision(StrictModel):
 class RetryDownloads(Revision):
     paper_ids: list[str] = Field(min_length=1, max_length=10)
     request_id: str = Field(min_length=1, max_length=200)
+
+
+class RecheckFailed(Revision):
+    expected_round: int = Field(ge=1, strict=True)
+    request_id: str = Field(min_length=1, max_length=200)
+    paper_ids: list[str] | None = Field(None,min_length=1,max_length=10)
+    new_sources_only: bool = Field(False,strict=True)
+
+
+class HistoryRecheck(StrictModel):
+    source_ids: list[str] = Field(default_factory=list,max_length=250)
+    extra_paper_ids: list[str] = Field(default_factory=list,max_length=5000)
+    request_id: str = Field(min_length=1,max_length=200)
+    expected_count: int | None = Field(default=None,ge=1,strict=True)
+    preview: bool = Field(default=False,strict=True)
+
+
+class OpenPublication(Revision):
+    paper_id: str = Field(min_length=1,max_length=4000)
+    browser: Literal["default","edge","chrome"]="default"
 
 
 class AccessSelection(Revision):
@@ -67,6 +87,11 @@ def mount(router, service):
     def sessions():
         return {"sessions": [service.expansion.public(s, detail=False) for s in service.expansion.list()]}
 
+    @router.post("/expansions/history-recheck")
+    def recheck_history(body:HistoryRecheck):
+        from .history_recheck import start
+        return start(service.expansion,**body.model_dump())
+
     @router.get("/expansions/{sid}")
     def detail(sid: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                kind: Literal["all","article","book","chapter","thesis","other"] = "all"):
@@ -80,9 +105,24 @@ def mount(router, service):
     def confirm(sid: str, body: Revision):
         return service.expansion.confirm(sid, **body.model_dump())
 
+    @router.post("/expansions/{sid}/open-publication")
+    def open_publication(sid:str,body:OpenPublication):
+        from .manual_pdf import open_publication as open_selected
+        return open_selected(service.expansion,sid,**body.model_dump())
+
+    @router.post("/expansions/{sid}/manual-pdf")
+    def add_manual_pdf(sid: str, expected_revision:int=Form(ge=1), paper_id:str=Form(min_length=1,max_length=4000),
+                       file:UploadFile=File(...)):
+        from .manual_pdf import attach
+        return attach(service.expansion,sid,expected_revision,paper_id,file)
+
     @router.post("/expansions/{sid}/retry-downloads")
     def retry_downloads(sid: str, body: RetryDownloads):
         return service.expansion.retry_downloads(sid, **body.model_dump())
+
+    @router.post("/expansions/{sid}/recheck-failed")
+    def recheck_failed(sid: str, body: RecheckFailed):
+        return service.expansion.recheck_failed(sid, **body.model_dump())
 
     @router.post("/expansions/{sid}/catalog-downloads")
     def catalog_downloads(sid: str, body: RetryDownloads):

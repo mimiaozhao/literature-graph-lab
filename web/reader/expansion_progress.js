@@ -42,9 +42,15 @@ export class ExpansionProgress {
     this.summary.textContent=existing?`已找到 ${c.success+existing} / ${s.target_count} 条 · 新增 ${c.success} · 已有正文 ${existing}`
       :`已新增并核验 ${c.success} / ${s.target_count} 篇 · 剩余 ${Math.max(0,s.target_count-c.success)} 篇`;
     this.bar.max=s.target_count;this.bar.value=c.success+existing;
+    const reviewed=c.success+c.existing+c.failed;
+    if(s.history_recheck){
+      const shared=s.history_recheck.shared_files||0;
+      this.summary.textContent=`已复查 ${reviewed} / ${s.target_count} 篇 · 新增 ${c.success} · 本机已有 ${c.existing-shared}`+(shared?' · 共用正文 '+shared:'');
+      this.bar.value=reviewed;
+    }
     this.stats.replaceChildren();
     const retrying=s.phase==='downloading'?c.waiting_user:0;
-    for(const [name,value] of [['已找到候选',s.candidate_total||0],['已筛选',s.used.candidates],['已有正文',c.existing],['失败 / 待核验',c.failed],['本批待返回',c.reserved+retrying],['等待处理',c.waiting_user-retrying]]){
+    for(const [name,value] of [[s.history_recheck?'原始范围':'已找到候选',s.candidate_total||0],[s.history_recheck?'待复查':'已筛选',s.history_recheck?Math.max(0,s.target_count-reviewed):s.used.candidates],['已有正文',c.existing],['失败 / 待核验',c.failed],['本批待返回',c.reserved+retrying],['等待处理',c.waiting_user-retrying]]){
       const box=el('div');box.append(el('strong','',value),el('span','',name));this.stats.append(box);
     }
     const waiting=s.execution_detail?.waiting_for;
@@ -58,6 +64,11 @@ export class ExpansionProgress {
       paused:'暂停期间不会主动派发新文献，已有下载结果保留。',cancelled:'已停止派发，已下载的文献保留。',
       partial:'保留本轮成果与剩余候选，可在已确认范围内继续补检。',completed:'目标已达到。成功文献仅入库，可按需前往文献处理。'};
     notes.access_review='请选择可访问的平台和候选文献。确认后，将对所选范围做相关性筛选并下载通过的文献。';
+    if(s.history_recheck){
+      notes.downloading='正在逐篇复查原任务的失败记录。已有可核验文件会直接复用。';
+      notes.partial='已完成历史复查。可在下载结果中筛选未取得有效正文的论文，查看来源和原因。';
+      if(['partial','completed'].includes(s.phase))this.stage.textContent='历史复查已结束';
+    }
     this.detail.textContent=notes[s.phase]||'请完成策略确认后开始。';
     if(waiting)this.detail.textContent=`当前步骤完成后会轮转到本任务，任务未停止。${this.detail.textContent}`;
     if(s.limits.candidates==null&&['screening','discovering'].includes(s.phase))this.detail.textContent+=' 筛选篇数不设上限。';

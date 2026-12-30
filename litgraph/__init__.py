@@ -1,5 +1,5 @@
 """Local evidence-aware literature graph workbench."""
-__version__ = "0.5.0"
+__version__ = "0.5.5"
 def __getattr__(name):
     if name == "LiteratureLab":
         from .service import LiteratureLab

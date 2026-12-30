@@ -77,7 +77,7 @@ def pmc_copy(pmcid, doi, output, config, events):
 
 
 def pdf_urls(kind, paper, data):
-    """Prefer the published version for the exact DOI. Never substitute a related preprint."""
+    """Published or accepted locations. Preprints use the separate identity check below."""
     expected = normalize_doi(paper.get("doi"))
     if not expected or not isinstance(data, dict):
         return []
@@ -116,7 +116,10 @@ def pdf_urls(kind, paper, data):
     for _, raw in sorted(found, key=lambda pair: pair[0]):
         if not isinstance(raw, str) or len(raw) > 4096:
             continue
-        url = raw.split("#")[0]
+        from .repository_download import https_url
+        url = https_url(raw)
+        if not url:
+            continue
         if work_kind(paper) in {"book", "chapter"} and preview_url(url):
             continue
         try:
@@ -138,7 +141,7 @@ def try_locations(kind, paper, output, config, events, redact):
     doi = normalize_doi(paper["doi"])
     if kind == "openalex_oa":
         url = "https://api.openalex.org/works/doi:" + quote(doi, safe="")
-        params = {"select": "doi,ids,open_access,locations,best_oa_location,primary_location"}
+        params = {"select": "id,doi,title,authorships,ids,open_access,locations,best_oa_location,primary_location"}
         if config.get("email"):
             params["mailto"] = config["email"]
         if config.get("openalex_api_key"):
@@ -151,7 +154,17 @@ def try_locations(kind, paper, output, config, events, redact):
     else:
         url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
         params = {"query": 'DOI:"' + doi + '"', "format": "json", "pageSize": 3, "resultType": "core"}
-    payload = fetch_json(url + "?" + urlencode(params), config)
+    from .open_version import catalog_record, supported_url, verify_version, version_urls
+    from .public_pdf import download_public
+    catalog=catalog_record(paper,paper.get("open_version_catalog")) if kind=="openalex_oa" else None
+    try:
+        payload = fetch_json(url + "?" + urlencode(params), config)
+    except (OSError,ValueError):
+        if not catalog:
+            raise
+        payload={}
+    if kind=="openalex_oa":
+        catalog=catalog_record(paper,payload) or catalog
     pmcid = pmc_record(kind, payload, doi)
     if pmcid and config.get("pmc_enabled") and not paper.get("_pmc_already_tried"):
         events.append({"repository_lookup": "pmc_open_data", "pmcid": pmcid})
@@ -159,19 +172,37 @@ def try_locations(kind, paper, output, config, events, redact):
         if result:
             return result
     urls = pdf_urls(kind, paper, payload)
+    if catalog and work_kind(paper) not in {"book","chapter"}:
+        tried=set(paper.get("_attempted_pdf_urls") or [])
+        urls.extend(link for link in version_urls(paper,catalog) if link not in tried and link not in urls)
+    excluded=set((paper.get("_repair") or {}).get("blocked_hosts",[]))
+    if excluded:
+        urls=[u for u in urls if urlsplit(u).hostname not in excluded]
+    if config.get("sciencedirect_public_only"):
+        from .sciencedirect import publisher_host
+        urls=[u for u in urls if not publisher_host(u)]
     result = None
-    for index, link in enumerate(urls):
-        result = download_pdf(link, output, config, kind, require_pdf_like_url=False)
+    for index, link in enumerate(urls[:6]):
+        if supported_url(link):
+            result=download_public(link,output,paper,config,events)
+        else:
+            result = download_pdf(link, output, config, kind, require_pdf_like_url=False)
         if not result or not result.get("success") or not output.is_file():
             continue
         # A mirror can serve a supplement or an older version. Check before
         # abandoning other eligible locations. The parent checks the final PDF.
-        if index == len(urls) - 1:
+        if catalog:
+            result={**result,"open_version_catalog":catalog,"checked_source":result.get("checked_source",link)}
+        if index == min(len(urls),6) - 1:
             return result
-        check = validate_pdf(output, paper)
+        check = validate_pdf(output, paper,source_url=link)
         if check["valid"]:
+            return result
+        if catalog and verify_version(output,paper,catalog,link,check):
             return result
         events.append({"url": redact(link), "error": check["error"]})
         output.unlink(missing_ok=True)
         result = None
+    if catalog:
+        return {**(result or {}),"open_version_catalog":catalog}
     return result

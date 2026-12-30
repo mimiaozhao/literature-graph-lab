@@ -423,3 +423,29 @@ def test_direct_repository_link_uses_confirmation_and_downloads_once(service,mon
     assert calls==[RECORD,RECORD,FILE]
     assert flow.public(s)["results"][0]["work_kind"]=="thesis"
     assert not lab.reading.list()
+
+@pytest.mark.parametrize("mode",["match","title","conflict","once","author","body","references","preview","article"])
+def test_alternating_running_chapter_identifier_needs_title_author_and_header_repetition(tmp_path,mode):
+    heading="Principles of Cellular Materials for Structural Design"
+    expected="10.1234/fixture.42"
+    docfile=tmp_path/"chapter.pdf"
+    with pymupdf.open() as doc:
+        label="Article" if mode=="article" else "Chapter"
+        author="Other Person" if mode=="author" else "Alice Miller"
+        doc.new_page().insert_text((40,75),label+"\n"+heading+"\n"+author)
+        for n in range(2,7):
+            page=doc.new_page()
+            if n==2 and mode=="references":
+                page.insert_text((38,180),"References")
+            if n in (3,5) and (n==3 or mode!="once"):
+                title="Other Publication" if mode=="title" else "Principles of Cellular Materials for..."
+                doi=expected+".2" if n==5 and mode=="conflict" else expected
+                page.insert_text((42,275 if mode=="body" else 45),title+"\nDOI: http://dx.doi.org/"+doi,fontsize=10)
+            if mode=="preview" and n==2:
+                doc[0].insert_text((35,250),"Sample pages")
+        doc.save(docfile)
+    result=validate_pdf(docfile,{"doi":expected,"type":"book-chapter","authors":["Alice Miller"],"title":heading})
+    if mode=="match":
+        assert result['valid'] and result['identity_evidence']['pages']==[1,3,5]
+    else:
+        assert not result['valid']
